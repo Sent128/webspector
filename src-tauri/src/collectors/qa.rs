@@ -18,7 +18,7 @@ use url::Url;
 
 use crate::error::{AppError, Result};
 use crate::net::parse_url;
-use crate::types::{Finding, FindingCategory, QaPage, QaReport, Severity};
+use crate::types::{Finding, FindingCategory, QaLogin, QaPage, QaReport, Severity};
 
 const MAX_PAGES: usize = 20;
 const PER_PAGE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -36,8 +36,8 @@ pub fn find_browser() -> Option<PathBuf> {
     headless_chrome::browser::default_executable().ok()
 }
 
-/// Runs the smoke pass. Blocking: the caller runs it off the async threads.
-pub fn test(url: &str, browser: &Path, max_pages: usize) -> Result<QaReport> {
+/// Runs the smoke pass, after an optional login. Blocking: the caller runs it off the async threads.
+pub fn test(url: &str, browser: &Path, max_pages: usize, login: Option<&QaLogin>) -> Result<QaReport> {
     let start = parse_url(url)?;
     let options = LaunchOptions::default_builder()
         .path(Some(browser.to_owned()))
@@ -53,6 +53,25 @@ pub fn test(url: &str, browser: &Path, max_pages: usize) -> Result<QaReport> {
     let mut findings: Vec<Finding> = Vec::new();
     let mut warnings = Vec::new();
     let max_pages = max_pages.clamp(1, MAX_PAGES);
+
+    // Log in once, in the shared browser session, so the crawl reaches pages behind the login.
+    if let Some(creds) = login {
+        let where_to = if creds.login_url.trim().is_empty() { start.clone() } else { parse_url(&creds.login_url)? };
+        match log_in(&chrome, creds, &where_to) {
+            Ok(true) => {}
+            Ok(false) => findings.push(Finding {
+                rule: "qa.login.failed".into(),
+                severity: Severity::High,
+                category: FindingCategory::Availability,
+                title: tr!("Could not log in with the test credentials"),
+                detail: tr!("The tester filled the login form and submitted it, but the page still asked for a password, so the pages behind the login were not tested"),
+                evidence: None,
+                remediation: Some(tr!("Check the credentials and the login page, then run the test again")),
+                location: Some(mask(&where_to)),
+            }),
+            Err(error) => warnings.push(tr!("The login step failed: {error}", error = error.to_string())),
+        }
+    }
 
     while let Some(current) = queue.pop_front() {
         if pages.len() >= max_pages {
@@ -81,7 +100,7 @@ pub fn test(url: &str, browser: &Path, max_pages: usize) -> Result<QaReport> {
         scanned_at: Utc::now(),
         browser: browser.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         pages_tested: pages.len() as u32,
-        interactive: false,
+        interactive: login.is_some(),
         pages,
         findings,
         warnings,
@@ -92,6 +111,52 @@ struct Outcome {
     page: QaPage,
     findings: Vec<Finding>,
     links: Vec<Url>,
+}
+
+/// Fills the login form and submits it in the shared session. Returns whether the page stopped
+/// asking for a password, which is how a standard login shows it worked. It never submits any
+/// other form.
+fn log_in(chrome: &Browser, creds: &QaLogin, at: &Url) -> Result<bool> {
+    let tab = chrome.new_tab().map_err(net_error)?;
+    tab.set_default_timeout(PER_PAGE_TIMEOUT);
+    tab.navigate_to(at.as_str()).and_then(|t| t.wait_until_navigated()).map_err(net_error)?;
+    std::thread::sleep(SETTLE);
+
+    let script = format!(
+        r#"(() => {{
+          const pass = document.querySelector('input[type=password]');
+          if (!pass) return false;
+          const form = pass.form;
+          const fields = [...(form || document).querySelectorAll('input')];
+          const user = fields.find(i => i !== pass && ['text','email','tel',''].includes(i.type) && i.offsetParent !== null);
+          const set = (el, val) => {{
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, val);
+            el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+            el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+          }};
+          if (user) set(user, {username});
+          set(pass, {password});
+          if (form && form.requestSubmit) form.requestSubmit();
+          else if (form) form.submit();
+          return true;
+        }})()"#,
+        username = serde_json::to_string(&creds.username).unwrap_or_default(),
+        password = serde_json::to_string(&creds.password).unwrap_or_default(),
+    );
+    let found = tab.evaluate(&script, false).ok().and_then(|r| r.value).and_then(|v| v.as_bool()).unwrap_or(false);
+    if !found {
+        let _ = tab.close(true);
+        return Ok(false);
+    }
+    // Let the login request and its redirect finish.
+    std::thread::sleep(Duration::from_millis(1800));
+    let still_asking = tab.evaluate("document.querySelector('input[type=password]') !== null", false)
+        .ok()
+        .and_then(|r| r.value)
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let _ = tab.close(true);
+    Ok(!still_asking)
 }
 
 /// Everything the browser reports while one page loads.

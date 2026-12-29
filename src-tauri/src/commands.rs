@@ -28,7 +28,7 @@ pub fn preview_redaction(app: AppState, text: String, rules: Vec<CustomRule>) ->
 #[tauri::command]
 pub async fn scan_web(app: AppState<'_>, url: String, authorized_host: Option<String>) -> Result<Stored<WebScan>> { app.scan_web(&url, authorized_host.as_deref()).await }
 #[tauri::command]
-pub async fn qa_test(app: AppState<'_>, url: String) -> Result<QaReport> { app.qa_test(&url).await }
+pub async fn qa_test(app: AppState<'_>, url: String, login: Option<QaLogin>) -> Result<QaReport> { app.qa_test(&url, login).await }
 #[tauri::command]
 pub async fn import_log_file(app: AppState<'_>, path: String) -> Result<LogBatch> { app.import_log_file(Path::new(&path)).await }
 #[tauri::command]

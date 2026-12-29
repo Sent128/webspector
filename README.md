@@ -12,7 +12,7 @@ It only reads. It never edits your files, never deploys, and never sends anythin
 
 - **Scans a website passively**: security headers, TLS and certificate, cookies, CORS and response time, with a rate limit.
 - **Tests for vulnerabilities, when you turn it on**: an opt-in active scan crawls the site and probes parameters for reflected XSS and database errors. It is off by default, asks you to confirm you own the host, and stays non-destructive. It only sends GET requests, never submits a form or a login, and never sends anything that changes data.
-- **Tests like a QA tester**: opens the site in a real browser and walks through it, reporting JavaScript errors, broken links and images, error pages, slow pages and accessibility problems. It reads pages only, never submits a form or logs in, and needs a Chromium browser (Chrome, Edge, Brave) installed.
+- **Tests like a QA tester**: opens the site in a real browser and walks through it, reporting JavaScript errors, broken links and images, error pages, slow pages and accessibility problems. It can optionally sign in with a test account to check pages behind a login, but submits no other form. It needs a Chromium browser (Chrome, Edge, Brave) installed.
 - **Reads logs** from files, Sentry, Datadog, CloudWatch, Jaeger and OpenTelemetry (OTLP) files, and merges repeated errors.
 - **Reads a codebase** from a local folder, GitHub or GitLab: Dockerfile, Compose, Kubernetes, Terraform, nginx and lockfiles (npm, Cargo, yarn, pnpm, Poetry, uv). It draws the system and checks dependencies against [OSV.dev](https://osv.dev) when you ask.
 - **Diagnoses with AI** through four agents: root causes, code review, architecture and security. Code review reads the source and finds likely bugs without needing logs. Reports export to Markdown, JSON, PDF and `.patch` files.
@@ -94,7 +94,7 @@ These checks show that the evidence is real. They cannot show that the conclusio
 - The TLS check covers versions 1.2 and 1.3. It cannot test 1.0 and 1.1.
 - Lockfiles from bun and Pipfile, and Helm templates, are not read.
 - The active scan is a light, non-destructive check, not a full penetration test. It reports only reflected XSS, error-based SQL injection and a few exposed paths, and it does not submit forms or test logged-in flows.
-- The QA tester runs a non-destructive smoke pass: it follows links and reads what the browser rendered, but does not fill in or submit forms or log in. It needs a Chromium-based browser installed, since none is bundled.
+- The QA tester runs a non-destructive smoke pass: it follows links and reads what the browser rendered. When you supply a test account it signs in once (the credentials are used for that run and never stored) to reach pages behind the login, but it never fills in or submits any other form. It needs a Chromium-based browser installed, since none is bundled.
 - Embeddings for code search use the redacted source of the whole workspace, so they only run on an Ollama server in your network.
 - The connectors to Sentry, Datadog, CloudWatch, Jaeger, GitHub and GitLab, and the cloud AI providers, are tested against simulated servers, not real accounts.
 

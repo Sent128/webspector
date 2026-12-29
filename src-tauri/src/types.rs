@@ -189,6 +189,14 @@ wire! {
         pub console_errors: u32,
         pub broken_resources: u32,
     }
+    /// Test-account credentials for the opt-in interactive pass. They are used to log in once and
+    /// are never stored.
+    pub struct QaLogin {
+        /// The page that holds the login form. Empty uses the URL being tested.
+        pub login_url: String,
+        pub username: String,
+        pub password: String,
+    }
 }
 
 // ---------------------------------------------------------------- 4.2 logs

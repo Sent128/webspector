@@ -5,12 +5,17 @@ import { useAction } from "../hooks/useAction";
 import { formatMs, normalizeUrl } from "../lib/format";
 import { t, tn } from "../lib/i18n";
 import { ipc } from "../lib/ipc";
+import type { QaLogin } from "../types/generated/QaLogin";
 import type { QaReport } from "../types/generated/QaReport";
 
 export function Qa() {
   const [url, setUrl] = useState("");
   const [report, setReport] = useState<QaReport | null>(null);
-  const run = useAction(async (target: string) => setReport(await ipc.qaTest(target)));
+  const [withLogin, setWithLogin] = useState(false);
+  const [login, setLogin] = useState({ loginUrl: "", username: "", password: "" });
+  const run = useAction(async (target: string, creds: QaLogin | null) => setReport(await ipc.qaTest(target, creds)));
+  const edit = (change: Partial<QaLogin>) => setLogin((l) => ({ ...l, ...change }));
+  const ready = withLogin && login.username !== "" && login.password !== "";
 
   return (
     <>
@@ -19,22 +24,46 @@ export function Qa() {
         lead={t("Opens the site in a real browser and walks through it like a tester, then lists the defects it finds. It only reads pages: it never submits a form, logs in, or changes data")}
       />
       <form
-        className="mb-8 flex flex-wrap items-end gap-3"
+        className="mb-8 space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
           const target = normalizeUrl(url);
           setUrl(target);
-          run.start(target);
+          run.start(target, ready ? { ...login, loginUrl: login.loginUrl.trim() } : null);
         }}
       >
-        <Field label="URL" className="min-w-72 flex-1">
-          {(props) => (
-            <input {...props} className="input mono" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://staging.example.com" spellCheck={false} autoCapitalize="off" autoCorrect="off" required />
+        <div className="flex flex-wrap items-end gap-3">
+          <Field label="URL" className="min-w-72 flex-1">
+            {(props) => (
+              <input {...props} className="input mono" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://staging.example.com" spellCheck={false} autoCapitalize="off" autoCorrect="off" required />
+            )}
+          </Field>
+          <Button type="submit" variant="primary" busy={run.running} disabled={url.trim() === "" || (withLogin && !ready)}>
+            {run.running ? t("Testing") : t("Run QA test")}
+          </Button>
+        </div>
+        <div className="border border-line bg-panel">
+          <label className="flex items-start gap-3 p-3 text-sm">
+            <input type="checkbox" className="mt-[3px]" checked={withLogin} onChange={(e) => setWithLogin(e.target.checked)} />
+            <span>
+              <span className="block font-medium">{t("Also test pages behind a login")}</span>
+              <span className="block text-ink-2">{t("The tester signs in once with these details and tests pages a logged-out visitor cannot reach. They are used for this run only and never saved. Use a test account on a site you control")}</span>
+            </span>
+          </label>
+          {withLogin && (
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.3fr)] gap-3 border-t border-line p-3 max-[900px]:grid-cols-1">
+              <Field label={t("Username")}>
+                {(props) => <input {...props} className="input" value={login.username} onChange={(e) => edit({ username: e.target.value })} autoCapitalize="off" autoCorrect="off" required />}
+              </Field>
+              <Field label={t("Password")}>
+                {(props) => <input {...props} type="password" className="input" value={login.password} onChange={(e) => edit({ password: e.target.value })} required />}
+              </Field>
+              <Field label={t("Login page")} hint={t("Leave empty to use the URL above")}>
+                {(props) => <input {...props} className="input mono" value={login.loginUrl} onChange={(e) => edit({ loginUrl: e.target.value })} placeholder="https://staging.example.com/login" spellCheck={false} autoCapitalize="off" />}
+              </Field>
+            </div>
           )}
-        </Field>
-        <Button type="submit" variant="primary" busy={run.running} disabled={url.trim() === ""}>
-          {run.running ? t("Testing") : t("Run QA test")}
-        </Button>
+        </div>
       </form>
       <div className="space-y-6">
         <ActionError state={run.state} />
@@ -58,6 +87,7 @@ function QaResult({ report }: { report: QaReport }) {
           <p className="mono text-base font-semibold wrap-anywhere">{report.url}</p>
           <p className="text-sm text-ink-2 tabular-nums">
             {tn(report.pagesTested, "{count} page tested", "{count} pages tested")} · {report.browser}
+            {report.interactive && ` · ${t("signed in")}`}
           </p>
         </div>
       </div>

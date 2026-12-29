@@ -29,7 +29,7 @@ async fn it_reports_the_defects_a_tester_would_see() {
     mount(&server, "/logout", ResponseTemplate::new(200).set_body_raw("bye", "text/html")).await;
 
     let uri = server.uri();
-    let report = tokio::task::spawn_blocking(move || test(&uri, &browser, 10)).await.unwrap().unwrap();
+    let report = tokio::task::spawn_blocking(move || test(&uri, &browser, 10, None)).await.unwrap().unwrap();
 
     println!("browser={} pages={}", report.browser, report.pages_tested);
     for f in &report.findings {
@@ -44,4 +44,38 @@ async fn it_reports_the_defects_a_tester_would_see() {
 
     let requests = server.received_requests().await.unwrap();
     assert!(!requests.iter().any(|r| r.url.path() == "/logout"), "a state-changing link is never followed");
+}
+
+/// Run by hand (needs a Chromium browser):
+///   cargo test --lib collectors::qa::tests::it_logs_in -- --ignored --nocapture
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a Chromium browser"]
+async fn it_logs_in_and_tests_the_pages_behind_the_login() {
+    use crate::types::QaLogin;
+    let Some(browser) = find_browser() else {
+        eprintln!("no Chromium browser found, skipping");
+        return;
+    };
+    let server = MockServer::start().await;
+    mount(&server, "/login", ResponseTemplate::new(200).set_body_raw(
+        "<html lang=\"en\"><head><title>Login</title></head><body><form action=\"/login\" method=\"post\"><input name=\"user\" type=\"text\"><input name=\"pass\" type=\"password\"><button type=\"submit\">Sign in</button></form></body></html>", "text/html")).await;
+    Mock::given(method("POST")).and(path("/login"))
+        .respond_with(ResponseTemplate::new(302).insert_header("location", "/").insert_header("set-cookie", "session=ok; Path=/"))
+        .mount(&server).await;
+    mount(&server, "/", ResponseTemplate::new(200).set_body_raw(
+        "<html lang=\"en\"><head><title>Home</title></head><body><h1>Home</h1><a href=\"/account\">account</a></body></html>", "text/html")).await;
+    mount(&server, "/account", ResponseTemplate::new(200).set_body_raw(
+        "<html lang=\"en\"><head><title>Account</title></head><body><h1>Account</h1><script>console.error('account page bug')</script></body></html>", "text/html")).await;
+
+    let uri = server.uri();
+    let login = QaLogin { login_url: format!("{uri}/login"), username: "tester".into(), password: "secret".into() };
+    let report = tokio::task::spawn_blocking(move || test(&uri, &browser, 10, Some(&login))).await.unwrap().unwrap();
+
+    for f in &report.findings {
+        println!("[{:?}] {} @ {}", f.severity, f.rule, f.location.as_deref().unwrap_or("-"));
+    }
+    assert!(report.interactive);
+    assert!(!report.findings.iter().any(|f| f.rule == "qa.login.failed"), "login should succeed: {:?}", report.warnings);
+    assert!(report.pages.iter().any(|p| p.url.ends_with("/account")), "the authenticated page was tested: {:?}", report.pages);
+    assert!(report.findings.iter().any(|f| f.rule == "qa.console.error" && f.location.as_deref().is_some_and(|l| l.ends_with("/account"))), "found the defect behind login: {:?}", report.findings);
 }
