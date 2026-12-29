@@ -33,7 +33,7 @@ async fn agents_answer_with_a_real_model() {
     let crash = logs.groups.iter().find(|g| g.title.contains("order.customer")).unwrap().fingerprint.clone();
 
     let only = env("AGENT", "");
-    for (name, agent) in [("bug", AgentKind::BugTriage), ("arch", AgentKind::Architecture), ("security", AgentKind::Security)] {
+    for (name, agent) in [("bug", AgentKind::BugTriage), ("review", AgentKind::CodeReview), ("arch", AgentKind::Architecture), ("security", AgentKind::Security)] {
         if !only.is_empty() && only != name { continue; }
         let bug = agent == AgentKind::BugTriage;
         let request = DiagnosisRequest {

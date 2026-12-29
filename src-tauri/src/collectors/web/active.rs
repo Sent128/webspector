@@ -348,6 +348,26 @@ mod tests {
         assert!(!requests.iter().any(|r| r.url.path() == "/delete"), "the delete link is skipped");
     }
 
+    /// Run by hand against Acunetix's public, intentionally vulnerable scanner-test site:
+    /// `cargo test --lib live_active_scan -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore = "talks to a live, sanctioned vulnerable test site"]
+    async fn live_active_scan_of_a_sanctioned_target() {
+        let net = crate::net::Net::new(std::sync::Arc::default());
+        let url = std::env::var("WEBSPECTOR_LIVE_URL").unwrap_or_else(|_| "http://testphp.vulnweb.com/".into());
+        let host = std::env::var("WEBSPECTOR_LIVE_HOST").unwrap_or_else(|_| "testphp.vulnweb.com".into());
+        let scan = scan(&net, &url, Some(&host)).await.unwrap();
+        let report = scan.active.as_ref().expect("active ran");
+        println!("\ncrawled {} pages, tested {} parameters, sent {} requests", report.pages_crawled, report.params_tested, report.request_count);
+        for f in &scan.findings {
+            println!("[{:?}] {} — {} @ {}", f.severity, f.rule, f.title, f.location.as_deref().unwrap_or("-"));
+        }
+        for w in &report.warnings {
+            println!("warning: {w}");
+        }
+        assert!(report.pages_crawled >= 1);
+    }
+
     #[tokio::test]
     async fn it_refuses_a_host_the_user_did_not_authorize() {
         let server = MockServer::start().await;
