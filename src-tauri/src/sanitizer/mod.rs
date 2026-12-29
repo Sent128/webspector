@@ -67,14 +67,14 @@ impl Sanitizer {
         let mut taken: Vec<Range<usize>> = PLACEHOLDER.find_iter(text).map(|m| m.range()).collect();
         let mut hits: Vec<(Range<usize>, RedactionKind)> = Vec::new();
 
-        for rule in self.custom.iter().chain(BUILTIN.iter()) {
-            for span in rule.matches(text) {
-                let free = subtract(&span, &taken);
-                if free.is_empty() { continue; }
-                *tally.0.entry(rule.kind).or_default() += 1;
-                taken.extend(free.iter().cloned());
-                hits.extend(free.into_iter().map(|r| (r, rule.kind)));
-            }
+        let by_rule = self.custom.iter().chain(BUILTIN.iter()).flat_map(|rule| rule.matches(text).map(|span| (span, rule.kind)));
+        let by_manifest = rules::secret_manifest_values(text).into_iter().map(|span| (span, RedactionKind::Password));
+        for (span, kind) in by_rule.chain(by_manifest) {
+            let free = subtract(&span, &taken);
+            if free.is_empty() { continue; }
+            *tally.0.entry(kind).or_default() += 1;
+            taken.extend(free.iter().cloned());
+            hits.extend(free.into_iter().map(|r| (r, kind)));
         }
 
         hits.sort_by_key(|(r, _)| r.start);
