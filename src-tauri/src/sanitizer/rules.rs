@@ -8,15 +8,17 @@ use regex::Regex;
 
 use crate::types::RedactionKind::{self, *};
 
+/// Rejects matches the pattern alone cannot rule out, such as a card number failing Luhn.
+type Accept = fn(&str) -> bool;
+
 pub struct Rule {
     pub kind: RedactionKind,
     pattern: Regex,
-    /// Rejects matches the pattern alone cannot rule out, such as a card number failing Luhn.
-    accept: fn(&str) -> bool,
+    accept: Accept,
 }
 
 impl Rule {
-    pub fn new(kind: RedactionKind, pattern: Regex, accept: fn(&str) -> bool) -> Self {
+    pub fn new(kind: RedactionKind, pattern: Regex, accept: Accept) -> Self {
         Self { kind, pattern, accept }
     }
 
@@ -52,8 +54,8 @@ pub fn label(kind: RedactionKind) -> &'static str {
 const SECRET_NAME: &str = r"(?:passw(?:or)?d|passwd|passphrase|pwd|secret|api[_-]?key|access[_-]?key|private[_-]?key|encryption[_-]?key|signing[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|id[_-]?token|bot[_-]?token|session[_-]?(?:id|token|key)|credentials?)";
 
 pub static BUILTIN: LazyLock<Vec<Rule>> = LazyLock::new(|| {
-    let any: fn(&str) -> bool = |_| true;
-    let table: Vec<(RedactionKind, String, fn(&str) -> bool)> = vec![
+    let any: Accept = |_| true;
+    let table: Vec<(RedactionKind, String, Accept)> = vec![
         (PrivateKey, r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----".into(), any),
         // Cut off before END, as happens in truncated logs.
         (PrivateKey, r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----(?:[A-Za-z0-9+/=\s]|\\[nr])*".into(), any),

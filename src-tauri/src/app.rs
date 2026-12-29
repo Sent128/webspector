@@ -180,7 +180,12 @@ impl App {
         let sanitizer = Sanitizer::new(&self.db.settings()?.custom_rules)?;
         let batch = blocking(move || {
             let RawLogs { total, mut events, mut dependencies, mut warnings } = raw;
-            for e in events.iter_mut().filter(|e| e.frames.is_empty()) { e.frames = collectors::logs::parse_stack(&e.raw); }
+            for e in &mut events {
+                if e.frames.is_empty() { e.frames = collectors::logs::parse_stack(&e.raw); }
+                // Before grouping, or one error seen by a hundred customers becomes a hundred
+                // groups. Not counted here because the same text is counted in the sample.
+                sanitizer.clean_string(&mut e.message, &mut Tally::default());
+            }
             let kept_events = events.iter().map(|e| e.occurrences).sum();
             let mut groups = dedupe::group(events);
             let mut tally = Tally::default();
@@ -278,7 +283,7 @@ impl App {
                 let rows: Vec<_> = batch.iter().map(|c| c.id).zip(vectors).collect();
                 self.index.lock().expect("lock").store_embeddings(model, &rows)?;
             }
-            status = IndexStatus { embedded: status.chunks, embedding_model: Some(model.into()), ..status };
+            status = self.index.lock().expect("lock").status(id)?;
         }
         info.index = status.clone();
         self.db.put_workspace(&info)?;

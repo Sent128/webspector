@@ -440,7 +440,6 @@ async function inOwnBrowser([name, walk], i) {
 try {
   await Promise.all(runs.map(inOwnBrowser));
 } finally {
-  await server.close();
   await rm(profile, { recursive: true, force: true });
 }
 
@@ -448,4 +447,6 @@ if (problems.length > 0) {
   console.error(`${problems.length} problems\n${[...new Set(problems)].join("\n")}`);
   process.exit(1);
 }
+// Closing the dev server can wait a minute for connections the closed browsers left behind.
 console.log(`Every page passed. Screenshots are in ${out}`);
+process.exit(0);

@@ -91,7 +91,7 @@ fn bug_answer() -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_production_log_becomes_an_applicable_patch_and_no_secret_leaves() {
+async fn a_production_log_becomes_an_applicable_patch() {
     let b = bench(bug_answer()).await;
     let mut settings = b.app.settings().unwrap();
     settings.models.embedding = "fake-embed".into();

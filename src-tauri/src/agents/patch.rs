@@ -20,7 +20,8 @@ pub fn build(root: &Path, edits: &[ProposedEdit], sanitizer: &Sanitizer) -> Vec<
 fn normalize(path: &str) -> String { path.trim().trim_start_matches("./").replace('\\', "/") }
 
 fn inside(path: &str) -> bool {
-    !path.is_empty() && Path::new(path).components().all(|c| matches!(c, Component::Normal(_)))
+    // Git refuses patches to its own folder, and a hook placed there would run code.
+    !path.is_empty() && Path::new(path).components().all(|c| matches!(c, Component::Normal(n) if !n.eq_ignore_ascii_case(".git")))
 }
 
 /// Edits that fit are combined into one diff per file. Each one that does not is reported alone.
