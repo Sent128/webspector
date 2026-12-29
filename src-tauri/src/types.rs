@@ -55,7 +55,7 @@ wire_enum! {
         GitHub, GitLab
     }
     /// Why a proposed edit is, or is not, an applicable patch.
-    pub enum PatchStatus { Applies, SearchNotFound, Ambiguous, TouchesRedacted, FileMissing, OutsideWorkspace }
+    pub enum PatchStatus { Applies, SearchNotFound, Ambiguous, TouchesRedacted, FileMissing, Unreadable, OutsideWorkspace }
 }
 
 // ---------------------------------------------------------------- findings

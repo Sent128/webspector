@@ -31,6 +31,8 @@ fn decode<T: DeserializeOwned>(text: &str) -> Result<T> {
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
         let conn = Connection::open(path)?;
+        // A deleted record is overwritten, not only unlinked.
+        conn.execute_batch("PRAGMA secure_delete = ON;")?;
         conn.execute_batch(SCHEMA)?;
         Ok(Self(Mutex::new(conn)))
     }

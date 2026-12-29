@@ -167,3 +167,24 @@ async fn failed_replies_become_errors_the_ui_can_tell_apart() {
         assert_eq!(serde_json::to_value(error).unwrap()["kind"], kind);
     }
 }
+
+#[tokio::test]
+async fn a_token_is_not_sent_over_plain_http_outside_the_local_network() {
+    let net = fast_net();
+    let send = |url: &str| net.send(ReadRequest::Get { url: Url::parse(url).unwrap(), headers: bearer("t0ken").unwrap() });
+    assert!(matches!(send("http://192.0.2.1/api").await, Err(AppError::Invalid(_))));
+    let local = server(ResponseTemplate::new(200)).await;
+    assert_eq!(send(&local.uri()).await.unwrap().status(), 200);
+}
+
+#[tokio::test]
+async fn a_public_page_that_points_at_a_private_address_is_noticed() {
+    for (from, to, inside) in [
+        ("https://192.0.2.1/", "http://127.0.0.1:2375/", true),
+        ("https://192.0.2.1/", "http://169.254.169.254/latest/meta-data", true),
+        ("https://192.0.2.1/", "https://192.0.2.2/", false),
+        ("http://10.0.0.5/", "http://10.0.0.6/", false),
+    ] {
+        assert_eq!(leads_inside(&Url::parse(from).unwrap(), &Url::parse(to).unwrap()).await, inside, "{from} to {to}");
+    }
+}

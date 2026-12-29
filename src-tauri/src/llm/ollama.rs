@@ -18,21 +18,21 @@ pub async fn complete(target: &Target, request: Request<'_>) -> Result<Reply> {
         // over the rough estimate.
         "options": {"temperature": 0, "num_ctx": request.estimated_tokens * 5 / 4 + 6_000, "num_predict": MAX_OUTPUT_TOKENS.min(6_000)},
     });
-    let reply = send_json(client()?.post(target.url("api/chat")).json(&body)).await?;
+    let reply = send_json(client(&target.base)?.post(target.url("api/chat")).json(&body)).await?;
     if reply["done_reason"] == "length" { return Err(truncated()); }
     let text = reply["message"]["content"].as_str().ok_or_else(|| AppError::Upstream("Ollama ไม่ได้ส่งข้อความกลับมา".into()))?;
     Ok(Reply { text: text.into(), input_tokens: tokens(&reply["prompt_eval_count"]), output_tokens: tokens(&reply["eval_count"]) })
 }
 
 pub async fn list_models(target: &Target) -> Result<Vec<String>> {
-    let reply = send_json(client()?.get(target.url("api/tags"))).await?;
+    let reply = send_json(client(&target.base)?.get(target.url("api/tags"))).await?;
     Ok(names(&reply["models"], "name"))
 }
 
 /// Raw source code goes in here, so callers must check that `base` is local first.
 pub async fn embed(base: &Url, model: &str, texts: &[String]) -> Result<Vec<Vec<f32>>> {
     let url = format!("{}/api/embed", base.as_str().trim_end_matches('/'));
-    let reply = send_json(client()?.post(url).json(&json!({"model": model, "input": texts}))).await?;
+    let reply = send_json(client(base)?.post(url).json(&json!({"model": model, "input": texts}))).await?;
     let vectors: Vec<Vec<f32>> = serde_json::from_value(reply["embeddings"].clone())
         .map_err(|e| AppError::Upstream(format!("Ollama ส่ง embedding ผิดรูปแบบ: {e}")))?;
     if vectors.len() != texts.len() { return Err(AppError::Upstream("Ollama ส่ง embedding กลับมาไม่ครบ".into())); }

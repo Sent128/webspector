@@ -14,7 +14,7 @@ pub async fn complete(target: &Target, key: &str, request: Request<'_>) -> Resul
         },
     });
     let url = target.url(&format!("models/{}:generateContent", target.model.trim_start_matches("models/")));
-    let reply = send_json(client()?.post(url).header("x-goog-api-key", key).json(&body)).await?;
+    let reply = send_json(client(&target.base)?.post(url).header("x-goog-api-key", key).json(&body)).await?;
     if let Some(reason) = reply["promptFeedback"]["blockReason"].as_str() { return Err(refused(reason)); }
     let candidate = &reply["candidates"][0];
     match candidate["finishReason"].as_str() {
@@ -31,7 +31,7 @@ pub async fn complete(target: &Target, key: &str, request: Request<'_>) -> Resul
 }
 
 pub async fn list_models(target: &Target, key: &str) -> Result<Vec<String>> {
-    let reply = send_json(client()?.get(target.url("models?pageSize=1000")).header("x-goog-api-key", key)).await?;
+    let reply = send_json(client(&target.base)?.get(target.url("models?pageSize=1000")).header("x-goog-api-key", key)).await?;
     Ok(reply["models"].as_array().into_iter().flatten()
         .filter(|m| m["supportedGenerationMethods"].as_array().is_some_and(|a| a.iter().any(|x| x == "generateContent")))
         .filter_map(|m| m["name"].as_str().map(|n| n.trim_start_matches("models/").to_owned()))

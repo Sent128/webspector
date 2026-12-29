@@ -83,8 +83,12 @@ fn required(key: Option<&str>) -> Result<&str> {
     key.ok_or_else(|| AppError::MissingSecret("ยังไม่ได้ตั้ง API key ของ provider นี้ในหน้าตั้งค่า".into()))
 }
 
-fn client() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
+fn client(base: &Url) -> Result<reqwest::Client> {
+    let builder = reqwest::Client::builder();
+    // A proxy would read a plain HTTP payload, and offline mode promises to keep it local. HTTPS
+    // goes through a company proxy as an encrypted tunnel.
+    let builder = if base.scheme() == "http" { builder.no_proxy() } else { builder };
+    builder
         .connect_timeout(Duration::from_secs(10))
         .timeout(TIMEOUT)
         // A redirect could carry the payload to a host the user never approved.

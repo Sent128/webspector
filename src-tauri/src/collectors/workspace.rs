@@ -38,11 +38,29 @@ pub fn open(root: &Path) -> Result<Workspace> {
 pub fn read(root: &Path, relative: &str) -> Result<String> { read_up_to(root, relative, MAX_READ) }
 
 pub(crate) fn read_up_to(root: &Path, relative: &str, max: u64) -> Result<String> {
+    Ok(String::from_utf8_lossy(&read_text(root, relative, max)?).into_owned())
+}
+
+/// Like `read`, but fails when the text would differ from the bytes on disk.
+pub fn read_exact(root: &Path, relative: &str) -> Result<String> {
+    String::from_utf8(read_text(root, relative, MAX_READ)?).map_err(|_| AppError::Invalid(format!("{relative}: ไม่ใช่ไฟล์ UTF-8")))
+}
+
+/// Whether `relative` would land inside `root`, also when it does not exist yet. A link on the way
+/// may lead out.
+pub fn stays_inside(root: &Path, relative: &str) -> bool {
+    let Ok(root) = canonical_root(root) else { return false };
+    let path = root.join(relative);
+    let nearest = path.ancestors().find(|p| p.symlink_metadata().is_ok());
+    nearest.and_then(|p| p.canonicalize().ok()).is_some_and(|p| p.starts_with(&root))
+}
+
+fn read_text(root: &Path, relative: &str, max: u64) -> Result<Vec<u8>> {
     let bytes = read_bytes(root, relative, max)?;
     if bytes[..bytes.len().min(8192)].contains(&0) {
         return Err(AppError::Invalid(format!("{relative}: เป็นไฟล์ binary อ่านเป็นข้อความไม่ได้")));
     }
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Ok(bytes)
 }
 
 fn read_bytes(root: &Path, relative: &str, max: u64) -> Result<Vec<u8>> {
@@ -110,6 +128,20 @@ pub(crate) fn files(root: &Path) -> Vec<String> {
         .collect();
     files.sort_unstable();
     files
+}
+
+/// Folders down to three levels with how many files each holds, for the model to see the layout.
+pub fn folder_tree(root: &Path) -> String {
+    const DEPTH: usize = 3;
+    const MAX_LINES: usize = 150;
+    let mut counts: std::collections::BTreeMap<String, u32> = std::collections::BTreeMap::new();
+    for file in files(root) {
+        let folders: Vec<&str> = file.split('/').rev().skip(1).collect::<Vec<_>>().into_iter().rev().collect();
+        for depth in 1..=folders.len().min(DEPTH) { *counts.entry(folders[..depth].join("/")).or_default() += 1; }
+    }
+    let mut lines: Vec<String> = counts.iter().take(MAX_LINES).map(|(folder, n)| format!("{folder}/ ({n} files)\n")).collect();
+    if counts.len() > MAX_LINES { lines.push(format!("... {} more folders\n", counts.len() - MAX_LINES)); }
+    lines.concat()
 }
 
 fn is_binary_name(path: &str) -> bool {

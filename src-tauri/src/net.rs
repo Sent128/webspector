@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use reqwest::header::HeaderMap;
+use reqwest::header::{AUTHORIZATION, HeaderMap};
 use tokio::net::TcpStream;
 use tokio::sync::OwnedMutexGuard;
 use tokio::time::Instant;
@@ -117,6 +117,16 @@ impl Net {
         Ok(())
     }
 
+    /// `guard` for requests that carry a token or evidence, which plain HTTP would show to anyone
+    /// on the way.
+    pub async fn guard_confidential(&self, url: &Url) -> Result<()> {
+        self.guard(url).await?;
+        if url.scheme() == "http" && !is_local(url).await {
+            return Err(AppError::Invalid(format!("{} ใช้ http ซึ่งไม่เข้ารหัส แอปจึงไม่ส่ง token หรือข้อมูลไป เปลี่ยนเป็น https", host_name(url))));
+        }
+        Ok(())
+    }
+
     /// Waits for the host's rate limit, then sends. Does not follow redirects.
     ///
     /// The response keeps the host's only slot until it is dropped or its body is read with
@@ -155,7 +165,7 @@ impl Net {
             ReadRequest::Get { url, headers } => (url, headers, None),
             ReadRequest::Query { url, headers, body } => (url, headers, Some(body)),
         };
-        self.guard(&url).await?;
+        if headers.contains_key(AUTHORIZATION) { self.guard_confidential(&url).await?; } else { self.guard(&url).await?; }
         let mut slot = self.enter(&url).await?;
         let host = host_name(&url);
         let mut builder = match body {
@@ -218,6 +228,11 @@ impl HostState {
 /// True when the host is, or every address it resolves to is, loopback, private, link-local or
 /// unique local. False for a host that cannot be resolved.
 pub async fn is_local(url: &Url) -> bool { resolve(url).await.is_ok_and(|addresses| all_local(&addresses)) }
+
+/// A public site that points at this machine, the local network or a cloud metadata address.
+pub async fn leads_inside(from: &Url, to: &Url) -> bool {
+    from.host() != to.host() && is_local(to).await && !is_local(from).await
+}
 
 fn all_local(addresses: &[SocketAddr]) -> bool {
     addresses.iter().all(|address| match address.ip().to_canonical() {

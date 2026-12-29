@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 use crate::context::frames::SourceWindow;
 use crate::context::index::Chunk;
-use crate::types::{AgentKind, CommitInfo, ErrorGroup, Finding, LogBatch, StackFrame, WebScan, WorkspaceAnalysis};
+use crate::types::{AgentKind, CommitInfo, Dependency, ErrorGroup, Finding, LogBatch, StackFrame, WebScan, WorkspaceAnalysis};
 
 pub struct Section { pub title: String, pub body: String }
 
@@ -16,6 +16,7 @@ pub struct Evidence {
     /// The groups to triage, already chosen.
     pub groups: Vec<ErrorGroup>,
     pub analysis: Option<WorkspaceAnalysis>,
+    pub folders: String,
     pub vulnerabilities: Vec<Finding>,
     pub config_files: Vec<(String, String)>,
     pub windows: Vec<SourceWindow>,
@@ -41,6 +42,7 @@ impl Evidence {
                     add("component graph".into(), serde_json::to_string(&a.graph).unwrap_or_default());
                     add("config findings".into(), findings(&a.findings));
                 }
+                add("folder structure".into(), self.folders.clone());
                 let calls: String = self.logs.iter().flat_map(|l| &l.dependencies)
                     .map(|d| format!("{} -> {} ({} calls)\n", d.from, d.to, d.calls)).collect();
                 add("service calls seen in traces".into(), calls);
@@ -52,6 +54,8 @@ impl Evidence {
                 add("known vulnerabilities in dependencies".into(), findings(&self.vulnerabilities));
                 if let Some(a) = &self.analysis { add("config findings".into(), findings(&a.findings)); }
                 for (path, text) in &self.config_files { add(format!("file {path}"), text.clone()); }
+                // Last, so a small budget drops it first.
+                if let Some(a) = &self.analysis { add("dependency versions".into(), dependencies(&a.dependencies)); }
             }
         }
         out
@@ -91,6 +95,18 @@ fn commit((c, diff): &(CommitInfo, String)) -> String {
     format!("commit {} at {}\n{}\n{diff}\n\n", c.id, c.timestamp, c.summary)
 }
 
+fn dependencies(list: &[Dependency]) -> String {
+    const SHOWN: usize = 300;
+    let mut out = String::new();
+    let mut manifest = "";
+    for d in list.iter().take(SHOWN) {
+        if d.manifest != manifest { let _ = writeln!(out, "{}:", d.manifest); manifest = &d.manifest; }
+        let _ = writeln!(out, "  {} {}", d.name, d.version);
+    }
+    if list.len() > SHOWN { let _ = writeln!(out, "... {} more", list.len() - SHOWN); }
+    out
+}
+
 fn findings(list: &[Finding]) -> String {
     list.iter().map(|f| {
         let at = f.location.as_deref().map(|l| format!(" ({l})")).unwrap_or_default();
@@ -102,9 +118,13 @@ fn findings(list: &[Finding]) -> String {
 fn scan(s: &WebScan) -> String {
     let mut out = format!("{} -> {} status {} {}\n", s.url, s.final_url, s.status, s.http_version);
     out.push_str(&findings(&s.findings));
+    if let Some(t) = &s.tls { let _ = writeln!(out, "tls: {}", serde_json::to_string(t).unwrap_or_default()); }
+    if s.status == 0 {
+        out.push_str("No HTTP request was sent because the certificate is not trusted. Headers, cookies, CORS and timing are unknown.\n");
+        return out;
+    }
     let _ = writeln!(out, "headers:");
     for h in &s.headers { let _ = writeln!(out, "  {}: {}", h.name, h.value); }
-    if let Some(t) = &s.tls { let _ = writeln!(out, "tls: {}", serde_json::to_string(t).unwrap_or_default()); }
     if !s.cookies.is_empty() { let _ = writeln!(out, "cookies: {}", serde_json::to_string(&s.cookies).unwrap_or_default()); }
     let _ = writeln!(out, "cors: {}", serde_json::to_string(&s.cors).unwrap_or_default());
     let _ = writeln!(out, "median TTFB {:.0} ms", s.timing.median_ttfb_ms);

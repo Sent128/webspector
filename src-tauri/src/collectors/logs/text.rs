@@ -191,6 +191,14 @@ impl Reader {
     }
 
     fn mysql_line(&mut self, line: &str, out: &mut Collected) {
+        // Other programs may write to the same stream after the statement ended.
+        if self.mysql.as_ref().is_some_and(|m| m.sql.trim_end().ends_with(';')) && !line.starts_with('#') {
+            let h = Header::read(line);
+            if h.has_time || h.level.is_some() || stack::is_exception(line) {
+                self.close_mysql(out);
+                return self.text(line, None, out);
+            }
+        }
         self.close(out);
         out.recognized = true;
         let entry = self.mysql.get_or_insert_default();

@@ -121,3 +121,23 @@ async fn models_are_listed_from_each_provider() {
         assert_eq!(models.unwrap_or_else(|e| panic!("{kind:?}: {e}")), ["m1"]);
     }
 }
+
+/// The proxy comes from the environment, so the request runs in a child process that has one.
+#[test]
+fn a_plain_http_payload_never_goes_through_a_proxy() {
+    const CHILD: &str = "WEBSPECTOR_TEST_PROXY_CHILD";
+    let test = "llm::tests::a_plain_http_payload_never_goes_through_a_proxy";
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    if std::env::var_os(CHILD).is_some() {
+        let (reply, sent) = runtime.block_on(ask(ProviderKind::Ollama, answer(ProviderKind::Ollama, false), "x"));
+        assert!(reply.is_ok() && sent.len() == 1, "{reply:?}");
+        return;
+    }
+    let proxy = runtime.block_on(MockServer::start());
+    let run = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test])
+        .env(CHILD, "1").env("HTTP_PROXY", proxy.uri()).env("http_proxy", proxy.uri()).env_remove("NO_PROXY").env_remove("no_proxy")
+        .output().unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stdout));
+    assert_eq!(runtime.block_on(proxy.received_requests()).unwrap().len(), 0);
+}

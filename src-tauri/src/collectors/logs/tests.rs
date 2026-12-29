@@ -349,6 +349,13 @@ fn nginx_and_apache_error_logs() {
 }
 
 #[test]
+fn an_error_after_a_mysql_slow_query_is_its_own_record() {
+    let events = events("# Time: 2024-01-15T10:23:45.123456Z\n# Query_time: 5.25  Lock_time: 0.0\nSELECT *\nFROM orders;\n2024-01-15 10:24:00 ERROR boom\n");
+    let found: Vec<_> = events.iter().map(|e| (e.kind, e.message.as_str())).collect();
+    assert_eq!(found, [(EventKind::SlowQuery, "SELECT *\nFROM orders;"), (EventKind::Error, "boom")]);
+}
+
+#[test]
 fn mysql_slow_log() {
     let events = events("/usr/sbin/mysqld, Version: 8.0.36 (MySQL Community Server - GPL). started with:
 Tcp port: 3306  Unix socket: /var/run/mysqld/mysqld.sock

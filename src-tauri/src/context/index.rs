@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 
 use crate::collectors::workspace;
 use crate::error::{AppError, Result};
+use crate::sanitizer::{Sanitizer, Tally};
 use crate::types::IndexStatus;
 
 const CHUNK_LINES: usize = 60;
@@ -48,8 +49,9 @@ impl CodeIndex {
         Ok(Self { db })
     }
 
-    /// Re-chunks files whose content changed and drops deleted ones. Unchanged files keep their embeddings.
-    pub fn refresh(&mut self, workspace_id: &str, root: &Path) -> Result<IndexStatus> {
+    /// Re-chunks files whose content changed and drops deleted ones. Unchanged files keep their
+    /// embeddings. Text is cleaned first, so the index is no second copy of a hardcoded secret.
+    pub fn refresh(&mut self, workspace_id: &str, root: &Path, sanitizer: &Sanitizer) -> Result<IndexStatus> {
         let root = root.canonicalize().map_err(|_| AppError::NotFound(format!("{}: ไม่พบโฟลเดอร์", root.display())))?;
         let tx = self.db.transaction()?;
         let mut known: HashMap<String, String> = tx
@@ -65,7 +67,8 @@ impl CodeIndex {
             if known.remove(&path).as_ref() == Some(&hash) { continue; }
             drop_file(&tx, workspace_id, &path)?;
             tx.execute("INSERT INTO files VALUES (?1, ?2, ?3)", params![workspace_id, path, hash])?;
-            for (start_line, chunk) in chunks(&text) {
+            let text = sanitizer.clean(&text, &mut Tally::default());
+            for (start_line, chunk) in chunks(text.as_str()) {
                 tx.execute("INSERT INTO chunks(workspace, file, start_line, text) VALUES (?1, ?2, ?3, ?4)", params![workspace_id, path, start_line, chunk])?;
                 tx.execute("INSERT INTO words(rowid, body, path) VALUES (?1, ?2, ?3)", params![tx.last_insert_rowid(), split_identifiers(chunk), split_identifiers(&path)])?;
             }
@@ -210,14 +213,14 @@ fn is_indexable(path: &str) -> bool {
     const NAMES: &[&str] = &[
         "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "cargo.lock", "poetry.lock", "uv.lock",
         "pipfile.lock", "composer.lock", "gemfile.lock", "go.sum", "flake.lock",
-        "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".npmrc", ".pypirc", ".netrc", ".pgpass", ".htpasswd", "credentials", "credentials.json", "kubeconfig",
+        "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".npmrc", ".pypirc", ".git-credentials", "auth.json", ".netrc", ".pgpass", ".htpasswd", "credentials", "credentials.json", "kubeconfig",
     ];
     const ENDINGS: &[&str] = &[
-        ".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".ppk", ".asc", ".tfvars", ".tfstate", ".tfstate.backup",
+        ".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".ppk", ".asc", ".tfvars", ".tfvars.json", ".env", ".p8", ".kdbx", ".tfstate", ".tfstate.backup",
         ".min.js", ".min.css", ".map", ".snap", ".svg", ".csv", ".tsv", ".log",
     ];
     let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
-    !NAMES.contains(&name.as_str()) && !name.starts_with(".env") && !ENDINGS.iter().any(|e| name.ends_with(e))
+    !NAMES.contains(&name.as_str()) && !name.starts_with(".env") && !name.contains(".env.") && !ENDINGS.iter().any(|e| name.ends_with(e))
 }
 
 fn is_minified(text: &str) -> bool { text.len() > 2000 && text.len() / (text.lines().count().max(1)) > 300 }
@@ -307,11 +310,22 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, text).unwrap();
         }
-        fn refresh(&mut self) -> IndexStatus { self.index.refresh("ws", &self.root()).unwrap() }
+        fn refresh(&mut self) -> IndexStatus { self.index.refresh("ws", &self.root(), &Sanitizer::new(&[]).unwrap()).unwrap() }
         fn files(&self, query: &str) -> Vec<String> { names(self.index.search("ws", query, None, 10).unwrap()) }
     }
 
     fn names(chunks: Vec<Chunk>) -> Vec<String> { chunks.into_iter().map(|c| c.file).collect() }
+
+    #[test]
+    fn a_hardcoded_secret_is_not_copied_into_the_index() {
+        let mut f = Fixture::new();
+        f.write("config.py", "API_KEY = \"hunter2-hunter2\"\ndef connect():\n    pass\n");
+        f.write("prod.env", "X=1");
+        f.write(".git-credentials", "https://bob:hunter2-hunter2@example.com");
+        assert_eq!(f.refresh().chunks, 1);
+        let found = f.index.search("ws", "connect", None, 5).unwrap();
+        assert!(found[0].text.contains("def connect") && !found[0].text.contains("hunter2"), "{found:?}");
+    }
 
     #[test]
     fn finds_an_identifier_in_any_spelling() {
@@ -419,7 +433,7 @@ mod tests {
         f.write("a.js", "alpha\n");
         f.refresh();
         let root = f.root();
-        f.index.refresh("other", &root).unwrap();
+        f.index.refresh("other", &root, &Sanitizer::new(&[]).unwrap()).unwrap();
         for ws in ["ws", "other"] {
             let vectors: Vec<_> = f.index.pending(ws, "m", 10).unwrap().iter().map(|c| (c.id, vec![1.0, 0.0])).collect();
             f.index.store_embeddings("m", &vectors).unwrap();

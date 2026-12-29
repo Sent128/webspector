@@ -11,7 +11,7 @@ use tempfile::TempDir;
 use webspector_lib::app::App;
 use webspector_lib::error::AppError;
 use webspector_lib::net::{Limits, Net};
-use webspector_lib::storage::MemorySecrets;
+use webspector_lib::storage::{MemorySecrets, SecretStore};
 use webspector_lib::types::*;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -231,13 +231,61 @@ async fn offline_mode_blocks_the_cloud_but_local_work_goes_on() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn settings_changed_after_the_preview_do_not_redirect_the_payload() {
+async fn a_preview_is_void_once_its_settings_or_inputs_change() {
     let b = bench(bug_answer()).await;
-    let other = MockServer::start().await;
-    let preview = b.app.prepare_diagnosis(DiagnosisRequest { note: Some("x".into()), ..request(AgentKind::BugTriage) }).await.unwrap();
+    let logs = b.app.import_log_file(Path::new("tests/fixtures/shop.log")).await.unwrap();
+    let ask = DiagnosisRequest { log_ids: vec![logs.id.clone()], ..request(AgentKind::BugTriage) };
+
+    let preview = b.app.prepare_diagnosis(ask.clone()).await.unwrap();
     let mut settings = b.app.settings().unwrap();
-    settings.ollama_url = other.uri();
+    settings.custom_rules.push(CustomRule { name: "order".into(), pattern: "ORD-[0-9]+".into() });
     b.app.save_settings(settings).unwrap();
-    b.app.run_diagnosis(&preview.id).await.unwrap();
-    assert!(other.received_requests().await.unwrap().is_empty());
+    assert!(matches!(b.app.run_diagnosis(&preview.id).await, Err(AppError::NotFound(_))));
+
+    let preview = b.app.prepare_diagnosis(ask).await.unwrap();
+    b.app.delete_history(&logs.id).unwrap();
+    assert!(matches!(b.app.run_diagnosis(&preview.id).await, Err(AppError::NotFound(_))));
+    assert!(chats(&b).await.is_empty());
+}
+
+/// Stands for an access prompt of the OS that the user leaves open while pressing cancel.
+struct SlowKeychain(MemorySecrets);
+impl SecretStore for SlowKeychain {
+    fn get(&self, slot: SecretSlot) -> webspector_lib::error::Result<Option<String>> { std::thread::sleep(Duration::from_millis(400)); self.0.get(slot) }
+    fn set(&self, slot: SecretSlot, value: &str) -> webspector_lib::error::Result<()> { self.0.set(slot, value) }
+    fn delete(&self, slot: SecretSlot) -> webspector_lib::error::Result<()> { self.0.delete(slot) }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cancel_during_the_keychain_prompt_sends_nothing() {
+    let model = MockServer::start().await;
+    let data = tempfile::tempdir().unwrap();
+    let app = Arc::new(App::open(data.path(), Arc::new(SlowKeychain(MemorySecrets::default()))).unwrap());
+    app.set_secret(SecretSlot::OpenAiCompatible, "k").unwrap();
+    let mut settings = app.settings().unwrap();
+    settings.provider = ProviderKind::OpenAiCompatible;
+    settings.open_ai_compatible_url = model.uri();
+    settings.models.open_ai_compatible = "m".into();
+    app.save_settings(settings).unwrap();
+    let preview = app.prepare_diagnosis(DiagnosisRequest { note: Some("ระบบช้า".into()), ..request(AgentKind::BugTriage) }).await.unwrap();
+    let run = tokio::spawn({ let (app, id) = (app.clone(), preview.id.clone()); async move { app.run_diagnosis(&id).await } });
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    app.cancel_diagnosis(&preview.id);
+    assert!(run.await.unwrap().is_err());
+    assert!(model.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_exported_graph_hides_internal_addresses() {
+    let b = bench(json!({"summary": "s", "bottlenecks": [], "singlePointsOfFailure": [], "inferredEdges": []})).await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("nginx.conf"), "upstream api { server 10.20.30.40:3000; }\nserver { listen 80; server_name shop.example.com; location / { proxy_pass http://api; } }\n").unwrap();
+    let ws = b.app.open_workspace(dir.path()).await.unwrap();
+    assert!(serde_json::to_string(&b.app.analyze_workspace(&ws.id).await.unwrap().graph).unwrap().contains("10.20.30.40"), "the user still sees it on their own screen");
+    let preview = b.app.prepare_diagnosis(DiagnosisRequest { workspace_id: Some(ws.id), ..request(AgentKind::Architecture) }).await.unwrap();
+    let d = b.app.run_diagnosis(&preview.id).await.unwrap();
+    let file = b.data.path().join("r.md");
+    b.app.export_diagnosis(&d.id, ExportFormat::Markdown, &file).unwrap();
+    let md = std::fs::read_to_string(&file).unwrap();
+    assert!(!md.contains("10.20.30.40") && md.contains("REDACTED_INTERNAL_IP"), "{md}");
 }

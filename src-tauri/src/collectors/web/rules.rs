@@ -199,6 +199,19 @@ pub fn headers(map: &HeaderMap, https: bool) -> Vec<Finding> {
     found
 }
 
+/// The scan stops there, so the finding rests on the `Location` header alone.
+pub fn redirect_inside(target: &str) -> Finding {
+    finding(
+        "redirect.private-address",
+        Severity::High,
+        FindingCategory::Config,
+        "เว็บสาธารณะ redirect ไปที่อยู่ภายใน",
+        "ผู้ใช้จากภายนอกเปิดปลายทางนี้ไม่ได้ และทำให้รู้ที่อยู่ของระบบภายใน แอปไม่ตามไปเพราะปลายทางอยู่ในเครื่องหรือเครือข่ายของคุณ",
+        Some(format!("Location: {target}")),
+        "แก้ redirect ให้ชี้ไปที่ชื่อโดเมนสาธารณะ",
+    )
+}
+
 pub fn no_https() -> Finding {
     finding(
         "tls.https.missing",

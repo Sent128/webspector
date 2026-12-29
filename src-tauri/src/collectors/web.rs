@@ -11,7 +11,7 @@ use reqwest::{StatusCode, Version};
 use url::Url;
 
 use crate::error::{AppError, Result};
-use crate::net::{Net, ReadRequest, SentAt, body_error, parse_url};
+use crate::net::{Net, ReadRequest, SentAt, body_error, leads_inside, parse_url};
 use crate::types::{CookieInfo, CorsInfo, Finding, FindingCategory, Redirect, Severity, TimingInfo, TimingSample, WebScan};
 use parse::{mask_url, storable_headers, text};
 use rules::finding;
@@ -33,6 +33,7 @@ pub async fn scan(net: &Net, url: &str) -> Result<WebScan> {
     let mut cookies: Vec<CookieInfo> = Vec::new();
     let mut request_count = 0;
     let mut tls: Option<(url::Origin, Probe)> = None;
+    let mut findings = Vec::new();
 
     let first = loop {
         if current.scheme() != "https" {
@@ -52,6 +53,10 @@ pub async fn scan(net: &Net, url: &str) -> Result<WebScan> {
             }
         }
         match page.redirect_target(&current) {
+            Some(next) if leads_inside(&start, &next).await => {
+                findings.push(rules::redirect_inside(&mask_url(&next)));
+                break Some(page);
+            }
             Some(next) if redirects.len() < MAX_REDIRECTS => {
                 redirects.push(Redirect { status: page.status.as_u16(), from: mask_url(&current), to: mask_url(&next) });
                 current = next;
@@ -60,7 +65,6 @@ pub async fn scan(net: &Net, url: &str) -> Result<WebScan> {
         }
     };
 
-    let mut findings = Vec::new();
     let mut cors = CorsInfo { allow_origin: None, allow_credentials: false, reflects_origin: false };
     let mut samples = Vec::new();
     if let Some(first) = &first {

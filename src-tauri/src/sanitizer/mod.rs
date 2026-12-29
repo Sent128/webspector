@@ -89,6 +89,16 @@ impl Sanitizer {
         Sanitized(out)
     }
 
+    /// Cleans every string inside a value. Object keys stay as they are.
+    pub fn clean_json(&self, value: &mut serde_json::Value, tally: &mut Tally) {
+        match value {
+            serde_json::Value::String(s) => self.clean_string(s, tally),
+            serde_json::Value::Array(items) => items.iter_mut().for_each(|v| self.clean_json(v, tally)),
+            serde_json::Value::Object(map) => map.values_mut().for_each(|v| self.clean_json(v, tally)),
+            _ => {}
+        }
+    }
+
     pub fn clean_string(&self, text: &mut String, tally: &mut Tally) {
         *text = self.clean(text, tally).0;
     }

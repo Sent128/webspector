@@ -26,7 +26,7 @@ pub async fn complete(target: &Target, key: Option<&str>, request: Request<'_>) 
         "response_format": {"type": "json_schema", "json_schema": {"name": "diagnosis", "strict": true, "schema": request.schema}},
     });
     body[limit] = MAX_OUTPUT_TOKENS.into();
-    let reply = send_json(authorize(target, key, client()?.post(target.url("chat/completions")))?.json(&body)).await?;
+    let reply = send_json(authorize(target, key, client(&target.base)?.post(target.url("chat/completions")))?.json(&body)).await?;
     let choice = &reply["choices"][0];
     if let Some(reason) = choice["message"]["refusal"].as_str() { return Err(refused(reason)); }
     match choice["finish_reason"].as_str() {
@@ -39,6 +39,6 @@ pub async fn complete(target: &Target, key: Option<&str>, request: Request<'_>) 
 }
 
 pub async fn list_models(target: &Target, key: Option<&str>) -> Result<Vec<String>> {
-    let reply = send_json(authorize(target, key, client()?.get(target.url("models")))?).await?;
+    let reply = send_json(authorize(target, key, client(&target.base)?.get(target.url("models")))?).await?;
     Ok(names(&reply["data"], "id"))
 }

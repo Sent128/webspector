@@ -30,6 +30,7 @@ fn status_label(s: PatchStatus) -> &'static str {
         PatchStatus::Ambiguous => "ข้อความเดิมมีหลายจุดในไฟล์",
         PatchStatus::TouchesRedacted => "มีข้อมูลลับที่ถูกปิดไว้ ต้องแก้เอง",
         PatchStatus::FileMissing => "ไม่พบไฟล์นี้",
+        PatchStatus::Unreadable => "อ่านไฟล์นี้เป็นข้อความ UTF-8 ไม่ได้ หรือใหญ่เกิน 1 MB",
         PatchStatus::OutsideWorkspace => "ไฟล์อยู่นอก workspace",
     }
 }

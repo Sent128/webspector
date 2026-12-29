@@ -44,7 +44,7 @@ fn merge(body: &[u8]) -> Result<Value> {
         if let Some(message) = document["error"]["message"].as_str() {
             return Err(AppError::Upstream(format!("Jaeger: {message}")));
         }
-        if let Value::Array(spans) = document["result"]["resourceSpans"].take() {
+        if let Some(Value::Array(spans)) = document.pointer_mut("/result/resourceSpans").map(Value::take) {
             resource_spans.extend(spans);
         }
     }
@@ -97,6 +97,14 @@ mod tests {
         let server = server(ResponseTemplate::new(404).set_body_json(body)).await;
         let logs = fetch(&fast_net(), &format!("{}/jaeger", server.uri()), "web", 1).await.unwrap();
         assert_eq!((logs.total, logs.warnings.len()), (0, 1));
+    }
+
+    #[tokio::test]
+    async fn json_of_another_shape_holds_no_traces() {
+        for body in ["[]", "\"ok\"", r#"{"result":[]}"#, r#"{"result":{"resourceSpans":7}}"#] {
+            let server = server(ResponseTemplate::new(200).set_body_string(body)).await;
+            assert_eq!(fetch(&fast_net(), &format!("{}/jaeger", server.uri()), "web", 1).await.unwrap().total, 0, "{body}");
+        }
     }
 
     #[tokio::test]

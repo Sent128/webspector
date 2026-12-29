@@ -27,13 +27,13 @@ fn inside(path: &str) -> bool {
 /// Edits that fit are combined into one diff per file. Each one that does not is reported alone.
 fn patch_file(root: &Path, file: &str, edits: &[&ProposedEdit], sanitizer: &Sanitizer) -> Vec<PatchFile> {
     let failed = |e: &ProposedEdit, status| PatchFile { file: file.into(), rationale: e.rationale.clone(), status, diff: String::new() };
-    if !inside(file) { return edits.iter().map(|e| failed(e, PatchStatus::OutsideWorkspace)).collect(); }
+    if !inside(file) || !workspace::stays_inside(root, file) { return edits.iter().map(|e| failed(e, PatchStatus::OutsideWorkspace)).collect(); }
 
     let exists = root.join(file).symlink_metadata().is_ok();
     let old = if exists {
-        match workspace::read(root, file) {
+        match workspace::read_exact(root, file) {
             Ok(text) => text,
-            Err(_) => return edits.iter().map(|e| failed(e, PatchStatus::OutsideWorkspace)).collect(),
+            Err(_) => return edits.iter().map(|e| failed(e, PatchStatus::Unreadable)).collect(),
         }
     } else {
         String::new()

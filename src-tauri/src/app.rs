@@ -92,6 +92,8 @@ impl App {
             return Err(AppError::Invalid("เพดาน token ต้องอยู่ระหว่าง 4,000 ถึง 400,000".into()));
         }
         self.db.save_settings(&settings)?;
+        // They were made with the old redaction rules, model and destination.
+        self.prepared.lock().expect("lock").clear();
         self.offline.store(settings.offline, Ordering::SeqCst);
         Ok(settings)
     }
@@ -253,6 +255,7 @@ impl App {
 
     fn keep_workspace(&self, mut info: WorkspaceInfo) -> Result<WorkspaceInfo> {
         if let Ok(before) = self.db.workspace(&info.id) { info.index = before.index; }
+        self.vulnerabilities.lock().expect("lock").remove(&info.id);
         self.db.put_workspace(&info)?;
         Ok(info)
     }
@@ -261,6 +264,8 @@ impl App {
 
     pub fn forget_workspace(&self, id: &str) -> Result<()> {
         let info = self.db.workspace(id)?;
+        self.prepared.lock().expect("lock").clear();
+        self.vulnerabilities.lock().expect("lock").remove(id);
         self.index.lock().expect("lock").remove(id)?;
         // Only snapshots we downloaded are ours to delete. The user's own folder stays.
         if info.source != WorkspaceSource::Local { let _ = std::fs::remove_dir_all(self.snapshots.join(&info.id)); }
@@ -271,7 +276,10 @@ impl App {
         let mut info = self.db.workspace(id)?;
         let settings = self.db.settings()?;
         let (index, key, root) = (self.index.clone(), info.id.clone(), PathBuf::from(&info.root));
-        let mut status = blocking(move || index.lock().expect("lock").refresh(&key, &root)).await?;
+        let mut status = {
+            let sanitizer = Sanitizer::new(&settings.custom_rules)?;
+            blocking(move || index.lock().expect("lock").refresh(&key, &root, &sanitizer)).await?
+        };
         let model = settings.models.embedding.trim();
         if !model.is_empty() {
             let base = self.embedding_host(&settings).await?;
@@ -325,7 +333,7 @@ impl App {
 
     pub async fn list_models(&self, kind: ProviderKind) -> Result<Vec<String>> {
         let target = Target::from_settings(&self.db.settings()?, kind)?;
-        self.net.guard(&target.base).await?;
+        self.net.guard_confidential(&target.base).await?;
         target.list_models(self.provider_key(kind)?.as_deref()).await
     }
 
@@ -333,7 +341,7 @@ impl App {
         let settings = self.db.settings()?;
         let target = Target::from_settings(&settings, settings.provider)?;
         if target.model.trim().is_empty() { return Err(AppError::Invalid("ยังไม่ได้เลือกโมเดลในหน้าตั้งค่า".into())); }
-        self.net.guard(&target.base).await?;
+        self.net.guard_confidential(&target.base).await?;
         let is_local = crate::net::is_local(&target.base).await;
 
         let workspace = request.workspace_id.as_deref().map(|id| self.db.workspace(id)).transpose()?;
@@ -344,6 +352,8 @@ impl App {
         let sections = evidence.sections(request.agent);
         if sections.is_empty() { return Err(AppError::Invalid("ไม่มีข้อมูลให้วิเคราะห์ เลือก workspace ผลสแกน หรือ log ก่อน".into())); }
         let sanitizer = Sanitizer::new(&settings.custom_rules)?;
+        // The report keeps and exports this graph, and the model answers with the ids it saw.
+        let graph = graph.map(|g| clean_graph(&g, &sanitizer)).transpose()?;
         let (agent, language, budget) = (request.agent, settings.language, settings.max_payload_tokens);
         let local_provider = matches!(target.kind, ProviderKind::Ollama | ProviderKind::OpenAiCompatible);
         let prompt = blocking(move || Ok(agents::build_prompt(agent, sections, language, local_provider, budget, &sanitizer))).await?;
@@ -366,6 +376,7 @@ impl App {
             root: workspace.map(|w| w.root.into()),
             graph: graph.filter(|_| agent == AgentKind::Architecture),
         };
+        if self.db.settings()? != settings { return Err(AppError::Invalid("ตั้งค่าถูกแก้ระหว่างเตรียมข้อมูล สร้างพรีวิวใหม่อีกครั้ง".into())); }
         let mut queue = self.prepared.lock().expect("lock");
         if queue.len() == KEEP_PREPARED { queue.pop_front(); }
         queue.push_back(Arc::new(prepared));
@@ -403,6 +414,10 @@ impl App {
             evidence.related = self.related_code(ws, &evidence, settings).await?;
         } else {
             evidence.analysis = Some(self.analyze_workspace(&ws.id).await?);
+            if request.agent == AgentKind::Architecture {
+                let r = root.clone();
+                evidence.folders = blocking(move || Ok(workspace::folder_tree(&r))).await?;
+            }
             evidence.vulnerabilities = self.vulnerabilities.lock().expect("lock").get(&ws.id).cloned().unwrap_or_default();
             // Lockfiles are huge, and their useful part is already in the vulnerability list.
             evidence.config_files = ws.config_files.iter()
@@ -418,6 +433,8 @@ impl App {
         let mut query: String = evidence.groups.iter().map(|g| format!("{} ", g.title)).collect();
         for f in evidence.groups.iter().flat_map(|g| &g.frames).filter(|f| f.in_app) { query.extend(f.function.iter().map(|n| format!("{n} "))); }
         query.push_str(evidence.note.as_deref().unwrap_or_default());
+        // This leaves for the embedding model before there is a preview.
+        Sanitizer::new(&settings.custom_rules)?.clean_string(&mut query, &mut Tally::default());
 
         let vector = match &ws.index.embedding_model {
             Some(model) => {
@@ -436,10 +453,7 @@ impl App {
     pub async fn run_diagnosis(&self, payload_id: &str) -> Result<Diagnosis> {
         let prepared = self.prepared.lock().expect("lock").iter().find(|p| p.preview.id == payload_id).cloned()
             .ok_or_else(|| AppError::NotFound("payload นี้หมดอายุแล้ว สร้างพรีวิวใหม่อีกครั้ง".into()))?;
-        // Offline mode may have been switched on after the preview.
-        self.net.guard(&prepared.target.base).await?;
-        let key = self.provider_key(prepared.target.kind)?;
-
+        // Registered before anything can wait, so a cancel is never lost.
         let cancel = Arc::new(Notify::new());
         match self.running.lock().expect("lock").entry(payload_id.into()) {
             Entry::Occupied(_) => return Err(AppError::Invalid("payload นี้กำลังส่งอยู่แล้ว".into())),
@@ -447,9 +461,18 @@ impl App {
         }
         let schema = agents::schema(prepared.preview.agent);
         let request = llm::Request { system: &prepared.system, user: &prepared.user, schema: &schema, estimated_tokens: prepared.preview.estimated_tokens };
+        let send = async {
+            // Offline mode may have been switched on after the preview.
+            self.net.guard_confidential(&prepared.target.base).await?;
+            // The keychain may stop here to ask the user, who can cancel meanwhile.
+            let key = self.provider_key(prepared.target.kind)?;
+            tokio::task::yield_now().await;
+            prepared.target.complete(key.as_deref(), request).await
+        };
         let reply = tokio::select! {
-            reply = prepared.target.complete(key.as_deref(), request) => reply,
+            biased;
             () = cancel.notified() => Err(AppError::Invalid("ยกเลิกแล้ว".into())),
+            reply = send => reply,
         };
         self.running.lock().expect("lock").remove(payload_id);
 
@@ -491,7 +514,10 @@ impl App {
     pub fn scan(&self, id: &str) -> Result<Stored<WebScan>> { Ok(Stored { id: id.into(), value: self.db.load(id, HistoryKind::WebScan)? }) }
     pub fn logs(&self, id: &str) -> Result<LogBatch> { self.db.load(id, HistoryKind::Logs) }
     pub fn diagnosis(&self, id: &str) -> Result<Diagnosis> { self.db.load(id, HistoryKind::Diagnosis) }
-    pub fn delete_history(&self, id: &str) -> Result<()> { self.db.delete(id) }
+    pub fn delete_history(&self, id: &str) -> Result<()> {
+        self.prepared.lock().expect("lock").clear();
+        self.db.delete(id)
+    }
 
     pub fn export_diagnosis(&self, id: &str, format: ExportFormat, path: &Path) -> Result<()> {
         let text = report::render(&self.diagnosis(id)?, format)?;
@@ -509,6 +535,12 @@ fn describe(id: String, root: &Path, label: String, source: WorkspaceSource) -> 
 }
 
 /// Adds services and calls seen in traces to the graph read from config.
+fn clean_graph(graph: &ArchGraph, sanitizer: &Sanitizer) -> Result<ArchGraph> {
+    let mut value = serde_json::to_value(graph).map_err(|e| AppError::Storage(e.to_string()))?;
+    sanitizer.clean_json(&mut value, &mut Tally::default());
+    serde_json::from_value(value).map_err(|e| AppError::Storage(e.to_string()))
+}
+
 fn with_traces(graph: Option<ArchGraph>, logs: &[LogBatch]) -> Option<ArchGraph> {
     let calls: Vec<&ServiceDependency> = logs.iter().flat_map(|l| &l.dependencies).collect();
     if calls.is_empty() { return graph; }

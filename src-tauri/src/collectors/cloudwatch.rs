@@ -61,7 +61,7 @@ async fn collect(
             }
             reply => reply?,
         };
-        if let Value::Array(found) = reply["events"].take() {
+        if let Some(Value::Array(found)) = reply.get_mut("events").map(Value::take) {
             events.extend(found);
         }
         let Some(next) = reply["nextToken"].as_str() else { break };
@@ -176,6 +176,15 @@ mod tests {
         assert_eq!((&first["logGroupName"], &first["filterPattern"]), (&json!("/ecs/shop"), &json!("ERROR")));
         assert_eq!(first["endTime"].as_i64().unwrap() - first["startTime"].as_i64().unwrap(), 2 * 3_600_000);
         assert_eq!(requests[1].body_json::<Value>().unwrap()["nextToken"], "p2");
+    }
+
+    #[tokio::test]
+    async fn json_of_another_shape_holds_no_events() {
+        for body in ["[]", "\"ok\"", r#"{"events":7}"#] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST")).respond_with(ResponseTemplate::new(200).set_body_string(body)).mount(&server).await;
+            assert_eq!(run(&server, None).await.unwrap().text, "", "{body}");
+        }
     }
 
     #[tokio::test]
