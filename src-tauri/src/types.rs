@@ -32,7 +32,7 @@ macro_rules! wire_enum {
 wire_enum! {
     /// Ordered from most to least severe, so sorting ascending puts the worst first.
     pub enum Severity { Critical, High, Medium, Low, Info }
-    pub enum FindingCategory { Headers, Tls, Cookies, Cors, Performance, Config, Dependency, Exposure, Injection }
+    pub enum FindingCategory { Headers, Tls, Cookies, Cors, Performance, Config, Dependency, Exposure, Injection, Console, Availability, Accessibility, Rendering }
     pub enum LogLevel { Fatal, Error, Warn }
     pub enum EventKind { Error, HttpServerError, SlowQuery }
     pub enum LogSource { File, Sentry, Datadog, CloudWatch, Jaeger }
@@ -164,6 +164,31 @@ wire! {
         pub body_bytes: u32,
     }
     pub struct TimingSample { pub ttfb_ms: f64, pub total_ms: f64 }
+}
+
+// ---------------------------------------------------------------- QA tester (browser-driven)
+wire! {
+    /// A run of the QA tester, which drives a real browser like a person checking a site.
+    pub struct QaReport {
+        pub url: String,
+        pub scanned_at: DateTime<Utc>,
+        pub browser: String,
+        pub pages_tested: u32,
+        /// Whether the gated interactive flows ran on top of the smoke test.
+        pub interactive: bool,
+        pub pages: Vec<QaPage>,
+        /// Defects found, worst first. The same `Finding` shape the other collectors use.
+        pub findings: Vec<Finding>,
+        pub warnings: Vec<Message>,
+    }
+    pub struct QaPage {
+        pub url: String,
+        pub status: u16,
+        pub title: String,
+        pub load_ms: f64,
+        pub console_errors: u32,
+        pub broken_resources: u32,
+    }
 }
 
 // ---------------------------------------------------------------- 4.2 logs

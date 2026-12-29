@@ -7,6 +7,7 @@ pub mod logs;
 mod metrics;
 pub mod osv;
 pub mod otlp;
+pub mod qa;
 pub mod remote_repo;
 pub mod sentry;
 pub mod jaeger;

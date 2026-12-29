@@ -10,6 +10,7 @@ import { type Page, PAGES } from "./lib/nav";
 import { Dashboard } from "./pages/Dashboard";
 import { Diagnose } from "./pages/Diagnose";
 import { Logs } from "./pages/Logs";
+import { Qa } from "./pages/Qa";
 import { Reports } from "./pages/Reports";
 import { Scan } from "./pages/Scan";
 import { SettingsPage } from "./pages/settings/SettingsPage";
@@ -18,6 +19,7 @@ import { WorkspacePage } from "./pages/Workspace";
 const VIEW: Record<Page, ComponentType> = {
   dashboard: Dashboard,
   scan: Scan,
+  qa: Qa,
   logs: Logs,
   workspace: WorkspacePage,
   diagnose: Diagnose,

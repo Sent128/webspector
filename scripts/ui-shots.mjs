@@ -47,6 +47,7 @@ function installFakeIpc(fx, language, empty) {
       remember(fx.history.find((h) => h.kind === "webScan"));
       return db.scans[0];
     },
+    qa_test: () => db.qa,
     import_log_file: () => {
       remember(fx.history.find((h) => h.kind === "logs"));
       return db.logs[0];
@@ -239,6 +240,8 @@ async function walkFirstRun(browser, url, theme) {
   await app.shot("01-first-run");
   await app.go(app.say("Web scan"));
   await app.shot("02-scan-empty");
+  await app.go(app.say("QA test"));
+  await app.shot("08-qa-empty");
   await app.go("Logs");
   await app.shot("03-logs-empty");
   await app.go("Workspace");
@@ -397,6 +400,12 @@ async function walkFull(browser, url, theme) {
   await app.go("Workspace");
   await app.page.waitForSelector(".react-flow__edge");
   await app.shot("35-workspace-return");
+
+  await app.go(app.say("QA test"));
+  await app.type("URL", "https://staging.siamcart.example");
+  await app.click(app.say("Run QA test"), "main button", true);
+  await app.see(app.say("Defects"));
+  await app.shot("38-qa-result", 2);
 
   // Without leave to keep data, a payload can be read but not sent.
   await app.go(app.say("Settings"));

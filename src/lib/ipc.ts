@@ -14,6 +14,7 @@ import type { IndexStatus } from "../types/generated/IndexStatus";
 import type { LogBatch } from "../types/generated/LogBatch";
 import type { PayloadPreview } from "../types/generated/PayloadPreview";
 import type { ProviderKind } from "../types/generated/ProviderKind";
+import type { QaReport } from "../types/generated/QaReport";
 import type { RedactionPreview } from "../types/generated/RedactionPreview";
 import type { RemoteRepo } from "../types/generated/RemoteRepo";
 import type { SecretSlot } from "../types/generated/SecretSlot";
@@ -40,6 +41,8 @@ export const ipc = {
 
   /** `authorizedHost` runs the opt-in active scan, and must be the host the user confirmed owning. */
   scanWeb: (url: string, authorizedHost: string | null = null) => invoke<Stored<WebScan>>("scan_web", { url, authorizedHost }),
+  /** Drives a real browser over the site like a QA tester. Needs a Chromium browser installed. */
+  qaTest: (url: string) => invoke<QaReport>("qa_test", { url }),
   importLogFile: (path: string) => invoke<LogBatch>("import_log_file", { path }),
   fetchLogs: (connector: ConnectorConfig, hours: number) => invoke<LogBatch>("fetch_logs", { connector, hours }),
 

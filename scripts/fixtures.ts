@@ -8,6 +8,7 @@ import type { HistoryItem } from "../src/types/generated/HistoryItem";
 import type { LogBatch } from "../src/types/generated/LogBatch";
 import type { Message } from "../src/types/generated/Message";
 import type { PayloadPreview } from "../src/types/generated/PayloadPreview";
+import type { QaReport } from "../src/types/generated/QaReport";
 import type { SecretSlot } from "../src/types/generated/SecretSlot";
 import type { Settings } from "../src/types/generated/Settings";
 import type { Stored } from "../src/types/generated/Stored";
@@ -29,6 +30,7 @@ export interface Fixtures {
   vulnerable: Finding[];
   history: HistoryItem[];
   scans: Stored<WebScan>[];
+  qa: QaReport;
   logs: LogBatch[];
   diagnoses: Diagnosis[];
   preview: PayloadPreview;
@@ -620,6 +622,62 @@ const preview: PayloadPreview = {
   omissions: [msg("\"{title}\" was left out because it does not fit the token limit", { title: "Commit 9917ac20" })],
 };
 
+const qa: QaReport = {
+  url: "https://staging.siamcart.example/",
+  scannedAt: "2026-12-29T05:00:00Z",
+  browser: "Google Chrome",
+  pagesTested: 9,
+  interactive: false,
+  pages: [
+    { url: "https://staging.siamcart.example/", status: 200, title: "Siam Cart", loadMs: 820, consoleErrors: 1, brokenResources: 2 },
+    { url: "https://staging.siamcart.example/products", status: 200, title: "Products", loadMs: 1340, consoleErrors: 0, brokenResources: 0 },
+    { url: "https://staging.siamcart.example/promo", status: 404, title: "", loadMs: 210, consoleErrors: 0, brokenResources: 0 },
+  ],
+  findings: [
+    {
+      rule: "qa.console.error",
+      severity: "high",
+      category: "console",
+      title: msg("JavaScript errors on the page"),
+      detail: msg("The browser logged {count} script errors while opening this page, which can break features for every visitor", { count: "1" }),
+      evidence: "TypeError: Cannot read properties of undefined (reading 'price')",
+      remediation: msg("Open the browser console on this page and fix the errors"),
+      location: "https://staging.siamcart.example/",
+    },
+    {
+      rule: "qa.page.error-status",
+      severity: "high",
+      category: "availability",
+      title: msg("A page answered with an error"),
+      detail: msg("Opening this page returned HTTP {status}, so a visitor who follows this link reaches an error", { status: "404" }),
+      evidence: null,
+      remediation: msg("Fix the link that leads here, or the route that serves it"),
+      location: "https://staging.siamcart.example/promo",
+    },
+    {
+      rule: "qa.resource.broken",
+      severity: "medium",
+      category: "availability",
+      title: msg("Resources failed to load"),
+      detail: msg("{count} things the page needs (images, scripts or styles) did not load, so the page may look or behave wrong", { count: "2" }),
+      evidence: "https://cdn.siamcart.example/hero.png (HTTP 404)\nhttps://cdn.siamcart.example/app.js (net::ERR_ABORTED)",
+      remediation: msg("Fix or remove the broken references"),
+      location: "https://staging.siamcart.example/",
+    },
+    {
+      rule: "qa.a11y.image-alt",
+      severity: "low",
+      category: "accessibility",
+      title: msg("Images without alt text"),
+      detail: msg("{count} images have no alt text, so a screen reader cannot describe them", { count: "4" }),
+      evidence: null,
+      remediation: msg("Add an alt attribute, empty for decorative images"),
+      location: "https://staging.siamcart.example/",
+    },
+  ],
+  warnings: [],
+};
+
 export const fixtures: Fixtures = {
   settings,
   secrets: ["anthropic", "gitHub", "sentry"],
@@ -628,6 +686,7 @@ export const fixtures: Fixtures = {
   vulnerable,
   history,
   scans: [{ id: "scan-1", value: scan }, { id: "scan-2", value: untrustedScan }],
+  qa,
   logs: [batch],
   diagnoses,
   preview,

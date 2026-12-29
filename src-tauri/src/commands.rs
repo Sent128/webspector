@@ -28,6 +28,8 @@ pub fn preview_redaction(app: AppState, text: String, rules: Vec<CustomRule>) ->
 #[tauri::command]
 pub async fn scan_web(app: AppState<'_>, url: String, authorized_host: Option<String>) -> Result<Stored<WebScan>> { app.scan_web(&url, authorized_host.as_deref()).await }
 #[tauri::command]
+pub async fn qa_test(app: AppState<'_>, url: String) -> Result<QaReport> { app.qa_test(&url).await }
+#[tauri::command]
 pub async fn import_log_file(app: AppState<'_>, path: String) -> Result<LogBatch> { app.import_log_file(Path::new(&path)).await }
 #[tauri::command]
 pub async fn fetch_logs(app: AppState<'_>, connector: ConnectorConfig, hours: u32) -> Result<LogBatch> { app.fetch_logs(&connector, hours).await }
@@ -79,7 +81,7 @@ pub fn print_page<R: tauri::Runtime>(window: tauri::WebviewWindow<R>) -> Result<
 pub fn handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         get_settings, save_settings, secret_status, set_secret, delete_secret, check_token, preview_redaction,
-        scan_web, import_log_file, fetch_logs,
+        scan_web, qa_test, import_log_file, fetch_logs,
         open_workspace, fetch_remote_workspace, list_workspaces, forget_workspace, index_workspace, analyze_workspace, check_dependencies,
         list_models, check_destination, prepare_diagnosis, run_diagnosis, cancel_diagnosis,
         list_history, get_scan, get_logs, get_diagnosis, delete_history, export_diagnosis, print_page,

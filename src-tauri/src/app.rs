@@ -153,6 +153,20 @@ impl App {
         Ok(Stored { id, value: scan })
     }
 
+    /// Drives a real browser over the site like a QA tester (the non-destructive smoke pass).
+    pub async fn qa_test(&self, url: &str) -> Result<QaReport> {
+        let target = crate::net::parse_url(url)?;
+        // The browser makes its own requests, so offline mode is enforced here instead of in Net.
+        if self.offline.load(Ordering::Relaxed) && !crate::net::is_local(&target).await {
+            return Err(AppError::OfflineBlocked(tr!("Offline mode is on, so the QA tester may only open a site on this computer or network")));
+        }
+        let Some(browser) = collectors::qa::find_browser() else {
+            return Err(AppError::Invalid(tr!("No Chromium browser was found. Install Chrome, Edge or Brave, which the QA tester drives")));
+        };
+        let url = url.to_owned();
+        blocking(move || collectors::qa::test(&url, &browser, 20)).await
+    }
+
     pub async fn import_log_file(&self, path: &Path) -> Result<LogBatch> {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let (path, label) = (path.to_owned(), name.clone());

@@ -52,6 +52,7 @@ flate2 = "1"
 anthropic = { version = "0.5", default-features = false, features = ["rustls"] }
 futures-util = "0.3"
 tempfile = "3"
+headless_chrome = "1.0.22"
 
 [dev-dependencies]
 wiremock = "0.6"
