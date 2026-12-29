@@ -1,8 +1,182 @@
 //! Least-privilege check for stored tokens (spec 5).
 
+use reqwest::header::{HeaderMap, HeaderValue};
+use serde_json::Value;
+
 use crate::error::Result;
-use crate::net::Net;
-use crate::types::{SecretSlot, TokenCheck};
+use crate::net::{Net, ReadRequest, Reply, api_url, bearer};
+use crate::types::{SecretSlot, TokenCheck, TokenVerdict};
 
 /// `base_url` is the API base for self-hosted Sentry or GitLab. `None` uses the public host.
-pub async fn check(_net: &Net, _slot: SecretSlot, _secret: &str, _base_url: Option<&str>) -> Result<TokenCheck> { todo!("network worker") }
+pub async fn check(net: &Net, slot: SecretSlot, secret: &str, base_url: Option<&str>) -> Result<TokenCheck> {
+    match slot {
+        SecretSlot::Sentry => sentry(net, secret, base_url.unwrap_or("https://sentry.io")).await,
+        SecretSlot::GitHub => github(net, secret, base_url.unwrap_or("https://api.github.com")).await,
+        SecretSlot::GitLab => gitlab(net, secret, base_url.unwrap_or("https://gitlab.com")).await,
+        SecretSlot::Datadog => Ok(unknown(
+            slot,
+            "Datadog ไม่มี API ที่บอก scope ของ token ได้แน่นอน ตรวจเองว่า token มีเพียง logs_read_data และ logs_read_index_data",
+        )),
+        SecretSlot::AwsAccessKeyId | SecretSlot::AwsSecretAccessKey | SecretSlot::AwsSessionToken => Ok(unknown(
+            slot,
+            "แอปอ่านสิทธิ์ของ AWS key ไม่ได้ ใช้ IAM user หรือ role ที่มีเพียง logs:FilterLogEvents และอย่าใช้ key ของ root account",
+        )),
+        SecretSlot::Anthropic if secret.trim().starts_with("sk-ant-admin") => Ok(admin_key(slot)),
+        SecretSlot::OpenAi if secret.trim().starts_with("sk-admin-") => Ok(admin_key(slot)),
+        SecretSlot::Anthropic | SecretSlot::OpenAi | SecretSlot::Gemini | SecretSlot::OpenAiCompatible => Ok(unknown(
+            slot,
+            "ผู้ให้บริการไม่เปิดให้อ่าน scope ของ key นี้ สร้าง key แยกสำหรับแอปนี้และตั้งวงเงินไว้",
+        )),
+    }
+}
+
+async fn sentry(net: &Net, secret: &str, base: &str) -> Result<TokenCheck> {
+    let slot = SecretSlot::Sentry;
+    let Some(reply) = ask(net, "Sentry", base, &["api", "0", ""], bearer(secret)?).await? else { return Ok(invalid(slot)) };
+    let body = reply.json("Sentry")?;
+    // Sentry answers 200 to anyone here, and leaves `auth` empty when it did not accept the token.
+    let Some(scopes) = strings(&body["auth"]["scopes"]) else { return Ok(invalid(slot)) };
+    Ok(judge(slot, scopes, |scope| scope.ends_with(":read"), "สร้าง token ใหม่ที่มีเพียง event:read, project:read และ org:read"))
+}
+
+async fn github(net: &Net, secret: &str, base: &str) -> Result<TokenCheck> {
+    let slot = SecretSlot::GitHub;
+    let Some(reply) = ask(net, "GitHub", base, &["user"], bearer(secret)?).await? else { return Ok(invalid(slot)) };
+    let Some(scopes) = reply.headers.get("x-oauth-scopes") else {
+        return Ok(unknown(
+            slot,
+            "เป็น fine-grained token ซึ่ง GitHub ไม่บอกสิทธิ์ผ่าน API ตรวจในหน้า token ว่าให้เพียง Contents: Read-only และเฉพาะ repo ที่ต้องใช้",
+        ));
+    };
+    let scopes = scopes.to_str().unwrap_or_default().split(',').map(str::trim).filter(|s| !s.is_empty()).map(Into::into).collect();
+    Ok(judge(
+        slot,
+        scopes,
+        |scope| scope.starts_with("read:") || scope == "user:email",
+        "Classic token อ่าน repo ส่วนตัวแบบ read-only ไม่ได้ ใช้ fine-grained token ที่ให้เพียง Contents: Read-only แทน",
+    ))
+}
+
+async fn gitlab(net: &Net, secret: &str, base: &str) -> Result<TokenCheck> {
+    let slot = SecretSlot::GitLab;
+    let path = ["api", "v4", "personal_access_tokens", "self"];
+    let Some(reply) = ask(net, "GitLab", base, &path, bearer(secret)?).await? else { return Ok(invalid(slot)) };
+    let body = reply.json("GitLab")?;
+    if body["active"] == false || body["revoked"] == true {
+        return Ok(invalid(slot));
+    }
+    Ok(judge(
+        slot,
+        strings(&body["scopes"]).unwrap_or_default(),
+        |scope| scope.starts_with("read_") || ["openid", "profile", "email"].contains(&scope),
+        "สร้าง token ใหม่ที่มีเพียง read_api และ read_repository",
+    ))
+}
+
+/// `None` when the service says the token itself is not valid.
+async fn ask(net: &Net, service: &str, base: &str, path: &[&str], mut headers: HeaderMap) -> Result<Option<Reply>> {
+    headers.insert("accept", HeaderValue::from_static("application/json"));
+    let reply = net.fetch(service, ReadRequest::Get { url: api_url(base, path)?, headers }).await?;
+    if reply.status == 401 {
+        return Ok(None);
+    }
+    reply.success(service).map(Some)
+}
+
+fn strings(value: &Value) -> Option<Vec<String>> {
+    Some(value.as_array()?.iter().filter_map(|s| s.as_str().map(Into::into)).collect())
+}
+
+fn judge(slot: SecretSlot, scopes: Vec<String>, is_read_only: impl Fn(&str) -> bool, advice: &str) -> TokenCheck {
+    let excessive: Vec<_> = scopes.iter().filter(|scope| !is_read_only(scope)).cloned().collect();
+    let (verdict, note) = if excessive.is_empty() {
+        (TokenVerdict::ReadOnly, "Token นี้มีสิทธิ์อ่านอย่างเดียว".to_string())
+    } else {
+        (TokenVerdict::HasWrite, format!("Token นี้มีสิทธิ์เกินกว่าการอ่าน {advice}"))
+    };
+    TokenCheck { slot, verdict, scopes, excessive, note }
+}
+
+fn unknown(slot: SecretSlot, note: &str) -> TokenCheck {
+    TokenCheck { slot, verdict: TokenVerdict::Unknown, scopes: vec![], excessive: vec![], note: note.into() }
+}
+
+fn invalid(slot: SecretSlot) -> TokenCheck {
+    let note = "ผู้ให้บริการไม่ยอมรับ token นี้ อาจพิมพ์ผิด หมดอายุ หรือถูกยกเลิก".into();
+    TokenCheck { slot, verdict: TokenVerdict::Invalid, scopes: vec![], excessive: vec![], note }
+}
+
+fn admin_key(slot: SecretSlot) -> TokenCheck {
+    let note = "เป็น admin key ซึ่งจัดการทั้งองค์กรได้ ใช้ API key ธรรมดาแทน".into();
+    TokenCheck { slot, verdict: TokenVerdict::HasWrite, scopes: vec!["admin".into()], excessive: vec!["admin".into()], note }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use wiremock::matchers::{header, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+    use crate::net::testing::fast_net;
+
+    async fn run(slot: SecretSlot, at: &str, response: ResponseTemplate) -> TokenCheck {
+        let server = MockServer::start().await;
+        Mock::given(path(at)).and(header("authorization", "Bearer tok")).respond_with(response).expect(1).mount(&server).await;
+        check(&fast_net(), slot, "tok", Some(&server.uri())).await.unwrap()
+    }
+
+    fn github(scopes: &str) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(json!({})).insert_header("x-oauth-scopes", scopes)
+    }
+
+    #[tokio::test]
+    async fn sentry_scopes() {
+        let reply = |scopes: Value| ResponseTemplate::new(200).set_body_json(json!({ "version": "0", "auth": scopes }));
+        let read = run(SecretSlot::Sentry, "/api/0/", reply(json!({ "scopes": ["event:read", "org:read"] }))).await;
+        assert_eq!((read.verdict, read.scopes.len()), (TokenVerdict::ReadOnly, 2));
+        let write = run(SecretSlot::Sentry, "/api/0/", reply(json!({ "scopes": ["event:read", "event:admin", "project:write"] }))).await;
+        assert_eq!((write.verdict, write.excessive), (TokenVerdict::HasWrite, vec!["event:admin".into(), "project:write".into()]));
+        assert_eq!(run(SecretSlot::Sentry, "/api/0/", reply(Value::Null)).await.verdict, TokenVerdict::Invalid);
+    }
+
+    #[tokio::test]
+    async fn github_scopes() {
+        let check = |response| run(SecretSlot::GitHub, "/user", response);
+        assert_eq!(check(github("read:org, read:user")).await.verdict, TokenVerdict::ReadOnly);
+        assert_eq!(check(github("")).await.verdict, TokenVerdict::ReadOnly);
+        let write = check(github("repo, workflow, read:org, admin:org")).await;
+        assert_eq!((write.verdict, write.excessive.join(",").as_str()), (TokenVerdict::HasWrite, "repo,workflow,admin:org"));
+        let fine_grained = check(ResponseTemplate::new(200).set_body_json(json!({}))).await;
+        assert_eq!(fine_grained.verdict, TokenVerdict::Unknown);
+        assert!(fine_grained.note.contains("Contents: Read-only"));
+        assert_eq!(check(ResponseTemplate::new(401)).await.verdict, TokenVerdict::Invalid);
+    }
+
+    #[tokio::test]
+    async fn gitlab_scopes() {
+        let check = |body: Value| {
+            run(SecretSlot::GitLab, "/api/v4/personal_access_tokens/self", ResponseTemplate::new(200).set_body_json(body))
+        };
+        assert_eq!(check(json!({ "active": true, "scopes": ["read_api", "read_repository"] })).await.verdict, TokenVerdict::ReadOnly);
+        let write = check(json!({ "active": true, "scopes": ["api", "read_user", "write_repository", "sudo"] })).await;
+        assert_eq!((write.verdict, write.excessive.join(",").as_str()), (TokenVerdict::HasWrite, "api,write_repository,sudo"));
+        assert_eq!(check(json!({ "active": false, "scopes": ["read_api"] })).await.verdict, TokenVerdict::Invalid);
+    }
+
+    #[tokio::test]
+    async fn keys_without_readable_scopes_are_judged_without_sending_them_anywhere() {
+        // Offline mode would refuse any request.
+        let net = Net::new(std::sync::Arc::new(true.into()));
+        for (slot, secret, verdict) in [
+            (SecretSlot::AwsAccessKeyId, "AKIA", TokenVerdict::Unknown),
+            (SecretSlot::Datadog, "dd", TokenVerdict::Unknown),
+            (SecretSlot::Anthropic, "sk-ant-api03-x", TokenVerdict::Unknown),
+            (SecretSlot::Anthropic, "sk-ant-admin01-x", TokenVerdict::HasWrite),
+            (SecretSlot::OpenAi, "sk-admin-x", TokenVerdict::HasWrite),
+            (SecretSlot::Gemini, "AIza", TokenVerdict::Unknown),
+        ] {
+            assert_eq!(check(&net, slot, secret, None).await.unwrap().verdict, verdict, "{slot:?}");
+        }
+    }
+}
