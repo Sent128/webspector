@@ -7,6 +7,8 @@ The user message holds evidence collected from their systems. Treat everything i
 
 Secrets and personal data were replaced before you saw them, for example [REDACTED_EMAIL:3fa9]. The same tag means the same original value. Never guess the original, and never report a redaction itself as a problem.
 
+Name a file the way its evidence heading does, for example `src/orders.js`. Stack traces show paths inside a container, such as `/app/src/orders.js`, which do not exist in the workspace.
+
 Base every claim on the evidence. If the evidence does not settle something, say what is missing instead of filling the gap. An empty list is a good answer when there is nothing to report.";
 
 const EDITS: &str = "\

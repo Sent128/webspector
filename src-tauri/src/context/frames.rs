@@ -1,4 +1,4 @@
-//! Matches production stack frames to files in the workspace.
+//! Matches paths from production, such as those in stack frames, to files in the workspace.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -19,8 +19,7 @@ pub struct SourceWindow { pub file: String, pub start_line: u32, pub focus_line:
 pub fn resolve(root: &Path, frames: &[StackFrame], context_lines: u32) -> Vec<SourceWindow> {
     let Ok(root) = root.canonicalize() else { return Vec::new() };
     let files = workspace::files(&root);
-    let mut sources = Sources { root: &root, by_stem: HashMap::new(), texts: HashMap::new() };
-    for file in &files { sources.by_stem.entry(stem(file)).or_default().push(file); }
+    let mut sources = Sources::new(&root, &files);
 
     let mut windows: Vec<SourceWindow> = Vec::new();
     for frame in frames.iter().rev().filter(|f| f.in_app) {
@@ -36,35 +35,59 @@ pub fn resolve(root: &Path, frames: &[StackFrame], context_lines: u32) -> Vec<So
     windows
 }
 
+/// Rewrites each path that is not in the workspace, such as `/app/src/orders.js` from a container,
+/// to the one file it can only mean. Paths that fit no file or several stay as they are, and so do
+/// paths of compiled files, because their line numbers mean nothing in the source.
+pub fn localize<'p>(root: &Path, paths: impl Iterator<Item = &'p mut String>) {
+    let Ok(root) = root.canonicalize() else { return };
+    let mut foreign = paths.filter(|p| Path::new(p.as_str()).is_absolute() || !root.join(p.as_str()).exists()).peekable();
+    if foreign.peek().is_none() { return; }
+    let files = workspace::files(&root);
+    let mut sources = Sources::new(&root, &files);
+    for path in foreign {
+        let from = plain(&path.replace('\\', "/"));
+        if let Some(file) = sources.file(&from, None).filter(|f| extension(f) == extension(&from) && (in_build(f) || !in_build(&from))) { *path = file.to_owned(); }
+    }
+}
+
 /// The workspace files by name, and the text of those already read.
 struct Sources<'a> { root: &'a Path, by_stem: HashMap<&'a str, Vec<&'a str>>, texts: HashMap<&'a str, String> }
 
 impl<'a> Sources<'a> {
+    fn new(root: &'a Path, files: &'a [String]) -> Self {
+        let mut by_stem: HashMap<&str, Vec<&str>> = HashMap::new();
+        for file in files { by_stem.entry(stem(file)).or_default().push(file); }
+        Sources { root, by_stem, texts: HashMap::new() }
+    }
+
     fn text(&mut self, file: &'a str) -> &str {
         self.texts.entry(file).or_insert_with(|| workspace::read(self.root, file).unwrap_or_default())
     }
 
-    /// The file and line `frame` ran, or `None` when no file or more than one fits.
-    fn locate(&mut self, frame: &StackFrame) -> Option<(&'a str, u32)> {
-        let path = source_path(frame);
-        let candidates = self.by_stem.get(stem(&path))?.iter().copied().filter(|f| is_same_source(&path, f));
-        let best = candidates.clone().map(|f| shared_folders(&path, f)).max()?;
-        let mut files: Vec<&'a str> = candidates.filter(|f| shared_folders(&path, f) == best).collect();
-        if files.iter().any(|f| extension(f) == extension(&path)) { files.retain(|f| extension(f) == extension(&path)); }
+    /// The one file `path` can mean. `name` is a function it defines, used to settle a tie.
+    fn file(&mut self, path: &str, name: Option<&str>) -> Option<&'a str> {
+        let candidates = self.by_stem.get(stem(path))?.iter().copied().filter(|f| is_same_source(path, f));
+        let best = candidates.clone().map(|f| shared_folders(path, f)).max()?;
+        let mut files: Vec<&'a str> = candidates.filter(|f| shared_folders(path, f) == best).collect();
+        if files.iter().any(|f| extension(f) == extension(path)) { files.retain(|f| extension(f) == extension(path)); }
 
-        let name = frame.function.as_deref().and_then(bare_name);
         // Two unrelated `index.js` share a name and nothing else.
         let unsure = files.len() > 1 || (best == 0 && files[0].contains('/') && path.contains('/'));
         if unsure {
             files.retain(|f| name.is_some_and(|n| definition(self.text(f), n).is_some()));
             if files.len() != 1 { return None; }
         }
-        let file = files[0];
+        Some(files[0])
+    }
 
+    /// The file and line `frame` ran, or `None` when no file or more than one fits.
+    fn locate(&mut self, frame: &StackFrame) -> Option<(&'a str, u32)> {
+        let path = source_path(frame);
+        let name = frame.function.as_deref().and_then(bare_name);
+        let file = self.file(&path, name)?;
         let text = self.text(file);
         let defined = name.and_then(|n| definition(text, n));
         let line = frame.line.filter(|l| *l >= 1 && *l as usize <= text.lines().count());
-        let in_build = |p: &str| p.split('/').any(|d| BUILD_DIRS.contains(&d));
         let trusted = if !extension(&path).is_empty() && extension(file) != extension(&path) {
             // Compiled from another language, so the numbers have nothing in common.
             None
@@ -92,9 +115,12 @@ fn source_path(frame: &StackFrame) -> String {
             return package.iter().chain([&file]).copied().collect::<Vec<_>>().join("/");
         }
     }
-    file.split('/').filter(|p| !matches!(*p, "" | "." | "..")).collect::<Vec<_>>().join("/")
+    plain(file)
 }
 
+fn plain(path: &str) -> String { path.split('/').filter(|p| !matches!(*p, "" | "." | "..")).collect::<Vec<_>>().join("/") }
+
+fn in_build(path: &str) -> bool { path.split('/').any(|d| BUILD_DIRS.contains(&d)) }
 fn base(path: &str) -> &str { path.rsplit('/').next().unwrap_or(path) }
 fn stem(path: &str) -> &str { base(path).rsplit_once('.').map_or(base(path), |(s, _)| s) }
 fn extension(path: &str) -> &str { base(path).rsplit_once('.').map_or("", |(_, e)| e) }
@@ -160,6 +186,24 @@ mod tests {
 
     fn place(dir: &TempDir, f: StackFrame) -> Option<(String, u32)> {
         places(dir, &[f]).pop().map(|(file, line)| (file, line.unwrap()))
+    }
+
+    #[test]
+    fn paths_from_a_container_become_workspace_paths_only_when_certain() {
+        let dir = workspace(&[("src/orders.js", ""), ("services/api/src/pay.js", ""), ("a/index.js", ""), ("b/index.js", ""), ("src/total.ts", ""), ("src/built.js", "")]);
+        let local = |path: &str| {
+            let mut path = path.to_owned();
+            localize(dir.path(), std::iter::once(&mut path));
+            path
+        };
+        for (path, expected) in [
+            ("/app/src/orders.js", "src/orders.js"),
+            ("app/src/orders.js", "src/orders.js"),
+            ("C:\\app\\src\\orders.js", "src/orders.js"),
+            ("/srv/src/pay.js", "services/api/src/pay.js"),
+            ("orders.js", "src/orders.js"),
+        ] { assert_eq!(local(path), expected, "{path}"); }
+        for path in ["src/orders.js", "/app/index.js", "/etc/hosts", "src/gone.js", "/app/dist/total.js", "/app/dist/built.js", ""] { assert_eq!(local(path), path); }
     }
 
     #[test]

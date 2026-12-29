@@ -481,7 +481,8 @@ impl App {
     }
 
     fn finish(&self, prepared: &Prepared, reply: llm::Reply) -> Result<Diagnosis> {
-        let output = agents::parse_report(prepared.preview.agent, &reply.text)?;
+        let mut output = agents::parse_report(prepared.preview.agent, &reply.text)?;
+        if let Some(root) = &prepared.root { agents::localize(&mut output, root); }
         let sanitizer = Sanitizer::new(&self.db.settings()?.custom_rules)?;
         let patches = prepared.root.as_deref().map(|r| patch::build(r, agents::edits(&output), &sanitizer)).unwrap_or_default();
         let graph = match (&output, &prepared.graph) {

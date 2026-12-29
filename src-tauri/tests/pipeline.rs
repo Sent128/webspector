@@ -84,8 +84,8 @@ fn assert_clean(what: &str, text: &str) {
 fn bug_answer() -> Value {
     json!({
         "summary": "guest orders crash",
-        "rootCauses": [{"title": "customer is null", "explanation": "x", "confidence": "high", "evidence": [], "locations": [{"file": "src/orders.js", "line": 14, "why": "destructures null"}], "suspectCommit": ""}],
-        "edits": [{"file": "src/orders.js", "search": "  const { name, email } = order.customer;", "replace": "  if (!order.customer) return null;\n  const { name, email } = order.customer;", "rationale": "guest checkout has no customer"}],
+        "rootCauses": [{"title": "customer is null", "explanation": "x", "confidence": "high", "evidence": [], "locations": [{"file": "/app/src/orders.js", "line": 14, "why": "destructures null"}], "suspectCommit": ""}],
+        "edits": [{"file": "/app/src/orders.js", "search": "  const { name, email } = order.customer;", "replace": "  if (!order.customer) return null;\n  const { name, email } = order.customer;", "rationale": "guest checkout has no customer"}],
         "verification": ["GET a guest order"]
     })
 }

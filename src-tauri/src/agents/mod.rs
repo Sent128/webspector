@@ -6,11 +6,14 @@ pub mod patch;
 mod prompts;
 pub mod report;
 
+use std::path::Path;
+
 use schemars::generate::SchemaSettings;
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::context::frames;
 use crate::error::{AppError, Result};
 use crate::sanitizer::{Sanitized, Sanitizer, Tally};
 use crate::types::{AgentKind, AgentReport, ArchGraph, ArchitectureReport, BugReport, EdgeOrigin, Language, ProposedEdit, SecurityReport};
@@ -128,6 +131,18 @@ pub fn parse_report(agent: AgentKind, text: &str) -> Result<AgentReport> {
             AgentReport::Security(report)
         }
     })
+}
+
+/// Models often name a file by its path in the stack trace. Point those at the workspace file.
+pub fn localize(report: &mut AgentReport, root: &Path) {
+    let (edits, causes) = match report {
+        AgentReport::Architecture(_) => return,
+        AgentReport::BugTriage(r) => (&mut r.edits, r.root_causes.as_mut_slice()),
+        AgentReport::Security(r) => (&mut r.edits, &mut [][..]),
+    };
+    // An edit without `search` creates a file, so its path is not expected to exist.
+    let edited = edits.iter_mut().filter(|e| !e.search.is_empty()).map(|e| &mut e.file);
+    frames::localize(root, edited.chain(causes.iter_mut().flat_map(|c| &mut c.locations).map(|l| &mut l.file)));
 }
 
 pub fn edits(report: &AgentReport) -> &[ProposedEdit] {
