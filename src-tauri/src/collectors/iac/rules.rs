@@ -41,6 +41,14 @@ impl Findings {
     }
 }
 
+/// True for rules about staying up, false for rules about being attacked.
+pub fn affects_uptime(rule: &str) -> bool {
+    [
+        &COMPOSE_NO_HEALTHCHECK, &COMPOSE_NO_RESTART, &K8S_NO_LIMITS, &K8S_NO_PROBES, &K8S_SINGLE_REPLICA, &K8S_HOST_PATH,
+        &DOCKER_UNPINNED, &COMPOSE_UNPINNED, &K8S_UNPINNED,
+    ].iter().any(|r| r.id == rule)
+}
+
 macro_rules! rules {
     ($($name:ident = $id:literal, $severity:ident, $title:literal, $detail:literal, $fix:literal;)*) => {
         $(pub static $name: Rule = Rule { id: $id, severity: Severity::$severity, title: $title, detail: $detail, fix: $fix };)*

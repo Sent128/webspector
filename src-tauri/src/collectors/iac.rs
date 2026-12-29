@@ -6,7 +6,7 @@ mod graph;
 mod kubernetes;
 mod manifests;
 mod nginx;
-mod rules;
+pub mod rules;
 mod terraform;
 mod yaml;
 

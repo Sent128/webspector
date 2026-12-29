@@ -160,6 +160,7 @@ async fn architecture_shows_the_components_and_the_edges_the_model_adds() {
     })).await;
     let ws = b.app.open_workspace(b.shop.path()).await.unwrap();
     let preview = b.app.prepare_diagnosis(DiagnosisRequest { workspace_id: Some(ws.id), ..request(AgentKind::Architecture) }).await.unwrap();
+    assert!(preview.user.contains("config.compose.no-healthcheck") && !preview.user.contains("config.nginx.old-tls"), "security findings belong to another agent");
     let d = b.app.run_diagnosis(&preview.id).await.unwrap();
     let graph = d.graph.as_ref().expect("a graph");
     let kind = |id: &str| graph.nodes.iter().find(|n| n.id == id).unwrap_or_else(|| panic!("no {id} in {:?}", graph.nodes)).kind;

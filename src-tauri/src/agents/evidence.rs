@@ -2,6 +2,7 @@
 
 use std::fmt::Write;
 
+use crate::collectors::iac::rules::affects_uptime;
 use crate::context::frames::SourceWindow;
 use crate::context::index::Chunk;
 use crate::types::{AgentKind, CommitInfo, Dependency, ErrorGroup, Finding, LogBatch, StackFrame, WebScan, WorkspaceAnalysis};
@@ -41,7 +42,8 @@ impl Evidence {
             AgentKind::Architecture => {
                 if let Some(a) = &self.analysis {
                     add("component graph".into(), serde_json::to_string(&a.graph).unwrap_or_default());
-                    add("config findings".into(), findings(&a.findings));
+                    let uptime: Vec<Finding> = a.findings.iter().filter(|f| affects_uptime(&f.rule)).cloned().collect();
+                    add("config findings".into(), findings(&uptime));
                 }
                 add("folder structure".into(), self.folders.clone());
                 let calls: String = self.logs.iter().flat_map(|l| &l.dependencies)
