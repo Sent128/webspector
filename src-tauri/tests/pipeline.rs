@@ -348,3 +348,51 @@ async fn an_exported_graph_hides_internal_addresses() {
     let md = std::fs::read_to_string(&file).unwrap();
     assert!(!md.contains("10.20.30.40") && md.contains("REDACTED_INTERNAL_IP"), "{md}");
 }
+
+fn code_review_answer() -> Value {
+    json!({
+        "summary": "guest orders crash",
+        "issues": [{"severity": "high", "title": "null customer", "explanation": "x", "evidence": ["const { name, email } = order.customer;"], "locations": [{"file": "/app/src/orders.js", "line": 14, "why": "null deref"}], "recommendation": "guard"}],
+        "edits": [{"file": "/app/src/orders.js", "search": "  const { name, email } = order.customer;", "replace": "  if (!order.customer) return null;\n  const { name, email } = order.customer;", "rationale": "guest checkout"}]
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn code_review_reads_the_source_without_logs_and_proposes_a_patch() {
+    let b = bench(code_review_answer()).await;
+    let ws = b.app.open_workspace(b.shop.path()).await.unwrap();
+    let preview = b.app.prepare_diagnosis(DiagnosisRequest { workspace_id: Some(ws.id), ..request(AgentKind::CodeReview) }).await.unwrap();
+    assert!(preview.user.contains("source file src/orders.js"), "the source itself is the evidence");
+    assert!(preview.user.contains("const { name, email } = order.customer;"), "the real code is sent");
+    assert!(chats(&b).await.is_empty(), "preview sends nothing");
+
+    let d = b.app.run_diagnosis(&preview.id).await.unwrap();
+    assert!(matches!(d.output, AgentReport::CodeReview(_)));
+    assert_eq!(d.checks, [ClaimCheck { problems: vec![] }], "the quote and the place are real");
+    assert_eq!(d.patches.len(), 1);
+    assert_eq!(d.patches[0].status, PatchStatus::Applies);
+    assert!(!std::fs::read_to_string(b.shop.path().join("src/orders.js")).unwrap().contains("if (!order.customer)"), "the workspace is untouched");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_active_scan_is_gated_by_the_setting_and_an_authorized_host() {
+    let b = bench(json!({})).await;
+    let site = MockServer::start().await;
+    Mock::given(method("GET")).and(path("/")).respond_with(ResponseTemplate::new(200).set_body_raw("<html><a href=\"/p?id=1\">p</a></html>", "text/html")).mount(&site).await;
+    Mock::given(method("GET")).and(path("/.env")).respond_with(ResponseTemplate::new(200).set_body_raw("SECRET_KEY=hidden\n", "text/plain")).mount(&site).await;
+    let host = site.uri().strip_prefix("http://").unwrap().split(':').next().unwrap().to_owned();
+
+    // Off by default: an active scan is refused outright.
+    assert!(matches!(b.app.scan_web(&site.uri(), Some(&host)).await, Err(AppError::Invalid(_))));
+    assert!(!site.received_requests().await.unwrap().iter().any(|r| r.url.path() == "/.env"), "no probe was sent");
+
+    let mut settings = b.app.settings().unwrap();
+    settings.active_scan = true;
+    b.app.save_settings(settings).unwrap();
+
+    let scan = b.app.scan_web(&site.uri(), Some(&host)).await.unwrap().value;
+    let report = scan.active.as_ref().expect("the active scan ran");
+    assert!(report.pages_crawled >= 1 && report.authorized_host == host);
+    assert!(scan.findings.iter().any(|f| f.rule == "active.exposure.sensitive-path"), "{:?}", scan.findings);
+    assert!(!serde_json::to_string(&scan).unwrap().contains("hidden"), "the file's contents are never stored");
+}
