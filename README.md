@@ -24,9 +24,9 @@ It only reads. It never edits your files, never deploys, and never sends anythin
 
 Download a build from [Releases](https://github.com/Sent128/webspector/releases). The builds are not signed with a paid certificate, so the system warns you the first time:
 
-- **macOS**: open the app once, then go to System Settings > Privacy & Security and choose **Open Anyway**. After an update, macOS asks again whether the app may use the keychain.
-- **Windows**: choose **More info**, then **Run anyway**.
-- **Linux**: tokens need a Secret Service, such as GNOME Keyring or KWallet.
+- **macOS** 13.3 or newer: open the app once, then go to System Settings > Privacy & Security and choose **Open Anyway**. After an update, macOS asks again whether the app may use the keychain.
+- **Windows** 10 or newer: choose **More info**, then **Run anyway**.
+- **Linux**, Ubuntu 22.04 or Debian 12 and newer: tokens need a Secret Service, such as GNOME Keyring or KWallet.
 
 The app has been used on macOS. Windows and Linux builds pass the same automated tests, but nobody has tried their windows by hand yet. Reports are welcome.
 

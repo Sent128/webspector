@@ -24,9 +24,9 @@ Webspector เป็นแอปเดสก์ท็อปที่ช่วย
 
 ดาวน์โหลดได้จากหน้า [Releases](https://github.com/Sent128/webspector/releases) ตัวแอปไม่ได้เซ็นด้วย certificate แบบเสียเงิน ระบบปฏิบัติการจึงเตือนในครั้งแรก
 
-- **macOS** เปิดแอปหนึ่งครั้ง แล้วไปที่ System Settings > Privacy & Security เลือก **Open Anyway** หลังอัปเดตแอป macOS จะถามอีกครั้งว่าให้แอปใช้ keychain ได้ไหม
-- **Windows** เลือก **More info** แล้ว **Run anyway**
-- **Linux** การเก็บ token ต้องมี Secret Service เช่น GNOME Keyring หรือ KWallet
+- **macOS** 13.3 ขึ้นไป เปิดแอปหนึ่งครั้ง แล้วไปที่ System Settings > Privacy & Security เลือก **Open Anyway** หลังอัปเดตแอป macOS จะถามอีกครั้งว่าให้แอปใช้ keychain ได้ไหม
+- **Windows** 10 ขึ้นไป เลือก **More info** แล้ว **Run anyway**
+- **Linux** ตั้งแต่ Ubuntu 22.04 หรือ Debian 12 ขึ้นไป การเก็บ token ต้องมี Secret Service เช่น GNOME Keyring หรือ KWallet
 
 แอปผ่านการใช้งานจริงบน macOS ส่วนตัวที่ build สำหรับ Windows และ Linux ผ่าน test อัตโนมัติชุดเดียวกัน แต่ยังไม่มีใครลองเปิดหน้าต่างใช้งานจริง ถ้าลองแล้วเจอปัญหา แจ้งได้เลย
 
