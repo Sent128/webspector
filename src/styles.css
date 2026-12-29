@@ -243,6 +243,16 @@
     font-size: 13px;
     line-height: 20px;
   }
+  /* WebKit gives a native select its own height, so the arrow is drawn here. */
+  select.input {
+    appearance: none;
+    padding-right: 26px;
+    background:
+      linear-gradient(45deg, transparent 50%, var(--ink-2) 50%) calc(100% - 14px) 50% / 5px 5px no-repeat,
+      linear-gradient(135deg, var(--ink-2) 50%, transparent 50%) calc(100% - 9px) 50% / 5px 5px no-repeat,
+      var(--panel);
+    text-overflow: ellipsis;
+  }
   .input::placeholder {
     color: var(--ink-3);
     opacity: 1;

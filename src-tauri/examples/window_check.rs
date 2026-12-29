@@ -1,6 +1,8 @@
 //! Opens the real window (WebKit, the built page, the real CSP and IPC), scans a site through the
 //! interface and saves pictures of what WebKit drew. Uses a temporary data folder and no keychain.
 //!
+//! The pictures end in an empty strip as high as the title bar, which covers the top of the view.
+//!
 //! npm run build && cargo run --example window_check --features window-check -- <folder for pictures> [url]
 
 #[cfg(not(target_os = "macos"))]
@@ -67,7 +69,7 @@ mod macos {
             picture(window, out.join(format!("{n}.png")));
         }
         let bad = js(window, "__bad");
-        println!("window {:?}, page errors and CSP violations: {bad}", window.inner_size().unwrap());
+        println!("page errors and CSP violations: {bad}");
         assert_eq!(bad, "[]");
     }
 
@@ -78,9 +80,15 @@ mod macos {
     }
 
     fn js(window: &WebviewWindow, code: &str) -> String {
-        let (tx, rx) = mpsc::channel();
-        window.eval_with_callback(code, move |value| { let _ = tx.send(value); }).unwrap();
-        rx.recv_timeout(Duration::from_secs(10)).expect("the page did not answer")
+        let start = Instant::now();
+        loop {
+            let (tx, rx) = mpsc::channel();
+            window.eval_with_callback(code, move |value| { let _ = tx.send(value); }).unwrap();
+            // WebKit drops the callback while the page is still loading.
+            if let Ok(value) = rx.recv_timeout(Duration::from_secs(5)) { return value; }
+            assert!(start.elapsed() < Duration::from_secs(20), "the page did not answer: {code}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 
     fn wait(window: &WebviewWindow, condition: &str) {
