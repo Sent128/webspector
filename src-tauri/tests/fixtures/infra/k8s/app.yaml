@@ -1,0 +1,94 @@
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: storefront
+spec:
+  rules:
+    - host: shop.example
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: storefront
+                port: { number: 80 }
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: api-svc
+                port: { number: 80 }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: storefront
+spec:
+  selector: { app: storefront }
+  ports: [{ port: 80 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: storefront
+spec:
+  replicas: 3
+  selector: { matchLabels: { app: storefront } }
+  template:
+    metadata: { labels: { app: storefront, tier: web } }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: storefront
+          image: registry.example/storefront:1.8.2
+          resources: { limits: { memory: 256Mi } }
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 } }
+          env:
+            - name: API_URL
+              value: http://api-svc.default.svc.cluster.local
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-svc
+spec:
+  selector: { app: api }
+  ports: [{ port: 80, targetPort: 3000 }]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: api-config
+data:
+  REDIS_ADDR: redis:6379
+  LOG_LEVEL: info
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+spec:
+  selector: { matchLabels: { app: api } }
+  template:
+    metadata: { labels: { app: api } }
+    spec:
+      containers:
+        - name: api
+          image: registry.example/api
+          securityContext:
+            privileged: true
+            runAsUser: 0
+          envFrom:
+            - configMapRef: { name: api-config }
+          env:
+            - name: DATABASE_URL
+              value: postgres://api:correct-horse-battery@postgres.data.svc.cluster.local:5432/shop
+            - name: JWT_SECRET
+              valueFrom: { secretKeyRef: { name: api-secrets, key: jwt } }
+          volumeMounts: [{ name: host-logs, mountPath: /logs }]
+      volumes:
+        - name: host-logs
+          hostPath: { path: /var/log }

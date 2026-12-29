@@ -1,0 +1,285 @@
+2026-12-28T08:00:00.000Z INFO [shop] listening on 3000
+2026-12-28T08:00:19.870Z INFO [shop] order 89817 read in 7 ms
+10.0.3.34 - - [28/Dec/2026:08:00:19 +0000] "GET /api/orders/89817 HTTP/1.1" 200 420 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:00:48.272Z INFO [shop] order 31621 read in 51 ms
+10.0.3.11 - - [28/Dec/2026:08:00:48 +0000] "GET /api/orders/31621 HTTP/1.1" 200 650 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:01:21.316Z INFO [shop] order 65272 read in 5 ms
+10.0.3.37 - - [28/Dec/2026:08:01:21 +0000] "GET /api/orders/65272 HTTP/1.1" 200 379 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:01:59.869Z WARN [shop] redis unavailable: connect ECONNREFUSED 10.0.3.9:6379
+2026-12-28T08:02:23.159Z INFO [shop] order 55898 read in 41 ms
+10.0.3.39 - - [28/Dec/2026:08:02:23 +0000] "GET /api/orders/55898 HTTP/1.1" 200 808 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:02:54.056Z INFO [shop] order 19012 read in 56 ms
+10.0.3.19 - - [28/Dec/2026:08:02:54 +0000] "GET /api/orders/19012 HTTP/1.1" 200 395 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:03:26.126Z WARN [shop] receipt bounced for somchai.j@example.com, contact 081-234-5678
+2026-12-28T08:03:28.553Z ERROR [shop] order 97051 failed
+TypeError: Cannot destructure property 'name' of 'order.customer' as it is null.
+    at receiptAddress (/app/src/orders.js:14:11)
+    at formatOrder (/app/src/orders.js:22:16)
+    at getOrder (/app/src/orders.js:30:10)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at async cached (/app/src/cache.js:15:17)
+    at async /app/src/server.js:19:19
+10.0.3.6 - - [28/Dec/2026:08:03:28 +0000] "GET /api/orders/97051 HTTP/1.1" 500 26 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:03:33.529Z ERROR [shop] order 50580 failed
+TypeError: Cannot destructure property 'name' of 'order.customer' as it is null.
+    at receiptAddress (/app/src/orders.js:14:11)
+    at formatOrder (/app/src/orders.js:22:16)
+    at getOrder (/app/src/orders.js:30:10)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at async cached (/app/src/cache.js:15:17)
+    at async /app/src/server.js:19:19
+10.0.3.38 - - [28/Dec/2026:08:03:33 +0000] "GET /api/orders/50580 HTTP/1.1" 500 26 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:04:03.734Z INFO [shop] order 47302 read in 48 ms
+10.0.3.24 - - [28/Dec/2026:08:04:03 +0000] "GET /api/orders/47302 HTTP/1.1" 200 695 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:04:06.212Z INFO [shop] order 70515 read in 25 ms
+10.0.3.9 - - [28/Dec/2026:08:04:06 +0000] "GET /api/orders/70515 HTTP/1.1" 200 472 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:04:39.566Z INFO [shop] order 17727 read in 16 ms
+10.0.3.10 - - [28/Dec/2026:08:04:39 +0000] "GET /api/orders/17727 HTTP/1.1" 200 594 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:04:56.793Z INFO [shop] order 62153 read in 28 ms
+10.0.3.7 - - [28/Dec/2026:08:04:56 +0000] "GET /api/orders/62153 HTTP/1.1" 200 808 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:05:08.695Z INFO [shop] order 68875 read in 28 ms
+10.0.3.19 - - [28/Dec/2026:08:05:08 +0000] "GET /api/orders/68875 HTTP/1.1" 200 862 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:05:18.668Z WARN [shop] redis unavailable: connect ECONNREFUSED 10.0.3.9:6379
+2026-12-28T08:05:55.727Z INFO [shop] order 46493 read in 48 ms
+10.0.3.24 - - [28/Dec/2026:08:05:55 +0000] "GET /api/orders/46493 HTTP/1.1" 200 725 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:06:21.659Z ERROR [shop] order 40245 failed
+TypeError: Cannot destructure property 'name' of 'order.customer' as it is null.
+    at receiptAddress (/app/src/orders.js:14:11)
+    at formatOrder (/app/src/orders.js:22:16)
+    at getOrder (/app/src/orders.js:30:10)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at async cached (/app/src/cache.js:15:17)
+    at async /app/src/server.js:19:19
+10.0.3.11 - - [28/Dec/2026:08:06:21 +0000] "GET /api/orders/40245 HTTP/1.1" 500 26 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:06:28.097Z ERROR [shop] order 33097 failed
+TypeError: Cannot destructure property 'name' of 'order.customer' as it is null.
+    at receiptAddress (/app/src/orders.js:14:11)
+    at formatOrder (/app/src/orders.js:22:16)
+    at getOrder (/app/src/orders.js:30:10)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at async cached (/app/src/cache.js:15:17)
+    at async /app/src/server.js:19:19
+10.0.3.11 - - [28/Dec/2026:08:06:28 +0000] "GET /api/orders/33097 HTTP/1.1" 500 26 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:06:44.298Z INFO [shop] order 96313 read in 17 ms
+10.0.3.33 - - [28/Dec/2026:08:06:44 +0000] "GET /api/orders/96313 HTTP/1.1" 200 312 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:07:23.906Z WARN [shop] payment API answered 401 for Authorization: Bearer fake-token-3f9a1c7e5b2d4680
+2026-12-28T08:07:25.279Z INFO [shop] order 44438 read in 21 ms
+10.0.3.11 - - [28/Dec/2026:08:07:25 +0000] "GET /api/orders/44438 HTTP/1.1" 200 304 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:07:53.735Z INFO [shop] order 80069 read in 26 ms
+10.0.3.22 - - [28/Dec/2026:08:07:53 +0000] "GET /api/orders/80069 HTTP/1.1" 200 879 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:08:02.959Z ERROR [shop] order 77566 failed
+TypeError: Cannot destructure property 'name' of 'order.customer' as it is null.
+    at receiptAddress (/app/src/orders.js:14:11)
+    at formatOrder (/app/src/orders.js:22:16)
+    at getOrder (/app/src/orders.js:30:10)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at async cached (/app/src/cache.js:15:17)
+    at async /app/src/server.js:19:19
+10.0.3.5 - - [28/Dec/2026:08:08:02 +0000] "GET /api/orders/77566 HTTP/1.1" 500 26 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:08:33.885Z INFO [shop] order 99204 read in 54 ms
+10.0.3.27 - - [28/Dec/2026:08:08:33 +0000] "GET /api/orders/99204 HTTP/1.1" 200 872 "https://shop.example/account" "Mozilla/5.0"
+10.0.3.8 - - [28/Dec/2026:08:09:00 +0000] "GET /api/orders?limit=50&session=s62294 HTTP/1.1" 502 157 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:09:33.529Z INFO [shop] order 93137 read in 28 ms
+10.0.3.14 - - [28/Dec/2026:08:09:33 +0000] "GET /api/orders/93137 HTTP/1.1" 200 363 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:09:38.942Z ERROR [shop] order 37363 failed
+TypeError: Cannot destructure property 'name' of 'order.customer' as it is null.
+    at receiptAddress (/app/src/orders.js:14:11)
+    at formatOrder (/app/src/orders.js:22:16)
+    at getOrder (/app/src/orders.js:30:10)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at async cached (/app/src/cache.js:15:17)
+    at async /app/src/server.js:19:19
+10.0.3.30 - - [28/Dec/2026:08:09:38 +0000] "GET /api/orders/37363 HTTP/1.1" 500 26 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:09:50.578Z INFO [shop] order 24408 read in 24 ms
+10.0.3.8 - - [28/Dec/2026:08:09:50 +0000] "GET /api/orders/24408 HTTP/1.1" 200 353 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:09:51.593Z INFO [shop] order 84289 read in 12 ms
+10.0.3.8 - - [28/Dec/2026:08:09:51 +0000] "GET /api/orders/84289 HTTP/1.1" 200 849 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:10:16.422Z INFO [shop] order 90443 read in 4 ms
+10.0.3.15 - - [28/Dec/2026:08:10:16 +0000] "GET /api/orders/90443 HTTP/1.1" 200 372 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:10:42.078Z INFO [shop] order 29470 read in 43 ms
+10.0.3.24 - - [28/Dec/2026:08:10:42 +0000] "GET /api/orders/29470 HTTP/1.1" 200 558 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:11:06.943Z INFO [shop] order 72147 read in 10 ms
+10.0.3.33 - - [28/Dec/2026:08:11:06 +0000] "GET /api/orders/72147 HTTP/1.1" 200 418 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:11:38.482Z INFO [shop] order 72966 read in 33 ms
+10.0.3.7 - - [28/Dec/2026:08:11:38 +0000] "GET /api/orders/72966 HTTP/1.1" 200 619 "https://shop.example/account" "Mozilla/5.0"
+10.0.3.23 - - [28/Dec/2026:08:11:48 +0000] "GET /api/orders?limit=500&session=s23393 HTTP/1.1" 502 157 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:12:07.277Z INFO [shop] order 72733 read in 56 ms
+10.0.3.35 - - [28/Dec/2026:08:12:07 +0000] "GET /api/orders/72733 HTTP/1.1" 200 465 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:12:09.790Z ERROR [shop] could not connect to postgres://shop:N0tARealPassw0rd@postgres:5432/shop: connection timeout
+10.0.3.11 - - [28/Dec/2026:08:12:11 +0000] "GET /api/orders?limit=50&session=s79239 HTTP/1.1" 502 157 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:12:47.807Z INFO [shop] order 13544 read in 51 ms
+10.0.3.21 - - [28/Dec/2026:08:12:47 +0000] "GET /api/orders/13544 HTTP/1.1" 200 840 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:12:54.771Z INFO [shop] order 44224 read in 36 ms
+10.0.3.12 - - [28/Dec/2026:08:12:54 +0000] "GET /api/orders/44224 HTTP/1.1" 200 675 "https://shop.example/account" "Mozilla/5.0"
+10.0.3.36 - - [28/Dec/2026:08:13:19 +0000] "GET /api/orders?limit=500&session=s39201 HTTP/1.1" 502 157 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:13:53.025Z INFO [shop] order 53209 read in 43 ms
+10.0.3.14 - - [28/Dec/2026:08:13:53 +0000] "GET /api/orders/53209 HTTP/1.1" 200 528 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:14:09.713Z ERROR [shop] order 62518 failed
+TypeError: Cannot destructure property 'name' of 'order.customer' as it is null.
+    at receiptAddress (/app/src/orders.js:14:11)
+    at formatOrder (/app/src/orders.js:22:16)
+    at getOrder (/app/src/orders.js:30:10)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at async cached (/app/src/cache.js:15:17)
+    at async /app/src/server.js:19:19
+10.0.3.16 - - [28/Dec/2026:08:14:09 +0000] "GET /api/orders/62518 HTTP/1.1" 500 26 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:14:23.814Z ERROR [shop] order 77847 failed
+TypeError: Cannot destructure property 'name' of 'order.customer' as it is null.
+    at receiptAddress (/app/src/orders.js:14:11)
+    at formatOrder (/app/src/orders.js:22:16)
+    at getOrder (/app/src/orders.js:30:10)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at async cached (/app/src/cache.js:15:17)
+    at async /app/src/server.js:19:19
+10.0.3.33 - - [28/Dec/2026:08:14:23 +0000] "GET /api/orders/77847 HTTP/1.1" 500 26 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:14:48.116Z INFO [shop] order 13798 read in 4 ms
+10.0.3.32 - - [28/Dec/2026:08:14:48 +0000] "GET /api/orders/13798 HTTP/1.1" 200 586 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:15:06.101Z ERROR [shop] order 35381 failed
+TypeError: Cannot destructure property 'name' of 'order.customer' as it is null.
+    at receiptAddress (/app/src/orders.js:14:11)
+    at formatOrder (/app/src/orders.js:22:16)
+    at getOrder (/app/src/orders.js:30:10)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at async cached (/app/src/cache.js:15:17)
+    at async /app/src/server.js:19:19
+10.0.3.40 - - [28/Dec/2026:08:15:06 +0000] "GET /api/orders/35381 HTTP/1.1" 500 26 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:15:29.663Z INFO [shop] order 68619 read in 54 ms
+10.0.3.25 - - [28/Dec/2026:08:15:29 +0000] "GET /api/orders/68619 HTTP/1.1" 200 657 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:15:35.941Z INFO [shop] order 38896 read in 9 ms
+10.0.3.32 - - [28/Dec/2026:08:15:35 +0000] "GET /api/orders/38896 HTTP/1.1" 200 532 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:15:49.832Z INFO [shop] order 54267 read in 16 ms
+10.0.3.2 - - [28/Dec/2026:08:15:49 +0000] "GET /api/orders/54267 HTTP/1.1" 200 794 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:16:22.254Z INFO [shop] order 95587 read in 25 ms
+10.0.3.9 - - [28/Dec/2026:08:16:22 +0000] "GET /api/orders/95587 HTTP/1.1" 200 386 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:16:48.717Z INFO [shop] order 36125 read in 33 ms
+10.0.3.29 - - [28/Dec/2026:08:16:48 +0000] "GET /api/orders/36125 HTTP/1.1" 200 482 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:17:11.508Z INFO [shop] order 21370 read in 54 ms
+10.0.3.31 - - [28/Dec/2026:08:17:11 +0000] "GET /api/orders/21370 HTTP/1.1" 200 705 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:17:38.813Z INFO [shop] order 21130 read in 49 ms
+10.0.3.12 - - [28/Dec/2026:08:17:38 +0000] "GET /api/orders/21130 HTTP/1.1" 200 462 "https://shop.example/account" "Mozilla/5.0"
+10.0.3.39 - - [28/Dec/2026:08:17:48 +0000] "GET /api/orders?limit=20&session=s13610 HTTP/1.1" 502 157 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:18:19.635Z INFO [shop] order 95964 read in 12 ms
+10.0.3.24 - - [28/Dec/2026:08:18:19 +0000] "GET /api/orders/95964 HTTP/1.1" 200 785 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:18:30.852Z ERROR [shop] order 81913 failed
+TypeError: Cannot destructure property 'name' of 'order.customer' as it is null.
+    at receiptAddress (/app/src/orders.js:14:11)
+    at formatOrder (/app/src/orders.js:22:16)
+    at getOrder (/app/src/orders.js:30:10)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at async cached (/app/src/cache.js:15:17)
+    at async /app/src/server.js:19:19
+10.0.3.37 - - [28/Dec/2026:08:18:30 +0000] "GET /api/orders/81913 HTTP/1.1" 500 26 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:18:40.436Z WARN [shop] redis unavailable: connect ECONNREFUSED 10.0.3.9:6379
+2026-12-28T08:18:42.369Z INFO [shop] order 95154 read in 9 ms
+10.0.3.10 - - [28/Dec/2026:08:18:42 +0000] "GET /api/orders/95154 HTTP/1.1" 200 839 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:19:11.799Z INFO [shop] order 35533 read in 55 ms
+10.0.3.3 - - [28/Dec/2026:08:19:11 +0000] "GET /api/orders/35533 HTTP/1.1" 200 516 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:19:29.303Z ERROR [shop] order 37889 failed
+TypeError: Cannot destructure property 'name' of 'order.customer' as it is null.
+    at receiptAddress (/app/src/orders.js:14:11)
+    at formatOrder (/app/src/orders.js:22:16)
+    at getOrder (/app/src/orders.js:30:10)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at async cached (/app/src/cache.js:15:17)
+    at async /app/src/server.js:19:19
+10.0.3.20 - - [28/Dec/2026:08:19:29 +0000] "GET /api/orders/37889 HTTP/1.1" 500 26 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:20:03.147Z INFO [shop] order 41527 read in 51 ms
+10.0.3.22 - - [28/Dec/2026:08:20:03 +0000] "GET /api/orders/41527 HTTP/1.1" 200 900 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:20:21.144Z INFO [shop] order 81349 read in 29 ms
+10.0.3.5 - - [28/Dec/2026:08:20:21 +0000] "GET /api/orders/81349 HTTP/1.1" 200 434 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:20:45.329Z ERROR [shop] order 70052 failed
+TypeError: Cannot destructure property 'name' of 'order.customer' as it is null.
+    at receiptAddress (/app/src/orders.js:14:11)
+    at formatOrder (/app/src/orders.js:22:16)
+    at getOrder (/app/src/orders.js:30:10)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at async cached (/app/src/cache.js:15:17)
+    at async /app/src/server.js:19:19
+10.0.3.39 - - [28/Dec/2026:08:20:45 +0000] "GET /api/orders/70052 HTTP/1.1" 500 26 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:21:20.195Z ERROR [shop] order 65132 failed
+TypeError: Cannot destructure property 'name' of 'order.customer' as it is null.
+    at receiptAddress (/app/src/orders.js:14:11)
+    at formatOrder (/app/src/orders.js:22:16)
+    at getOrder (/app/src/orders.js:30:10)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at async cached (/app/src/cache.js:15:17)
+    at async /app/src/server.js:19:19
+10.0.3.34 - - [28/Dec/2026:08:21:20 +0000] "GET /api/orders/65132 HTTP/1.1" 500 26 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:21:29.764Z WARN [shop] redis unavailable: connect ECONNREFUSED 10.0.3.9:6379
+2026-12-28T08:21:40.714Z INFO [shop] order 78617 read in 35 ms
+10.0.3.30 - - [28/Dec/2026:08:21:40 +0000] "GET /api/orders/78617 HTTP/1.1" 200 319 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:21:53.714Z WARN [shop] redis unavailable: connect ECONNREFUSED 10.0.3.9:6379
+2026-12-28T08:21:54.971Z ERROR [shop] order 29634 failed
+TypeError: Cannot destructure property 'name' of 'order.customer' as it is null.
+    at receiptAddress (/app/src/orders.js:14:11)
+    at formatOrder (/app/src/orders.js:22:16)
+    at getOrder (/app/src/orders.js:30:10)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at async cached (/app/src/cache.js:15:17)
+    at async /app/src/server.js:19:19
+10.0.3.13 - - [28/Dec/2026:08:21:54 +0000] "GET /api/orders/29634 HTTP/1.1" 500 26 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:22:05.248Z ERROR [shop] order 72061 failed
+TypeError: Cannot destructure property 'name' of 'order.customer' as it is null.
+    at receiptAddress (/app/src/orders.js:14:11)
+    at formatOrder (/app/src/orders.js:22:16)
+    at getOrder (/app/src/orders.js:30:10)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at async cached (/app/src/cache.js:15:17)
+    at async /app/src/server.js:19:19
+10.0.3.9 - - [28/Dec/2026:08:22:05 +0000] "GET /api/orders/72061 HTTP/1.1" 500 26 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:22:42.717Z INFO [shop] order 18094 read in 23 ms
+10.0.3.35 - - [28/Dec/2026:08:22:42 +0000] "GET /api/orders/18094 HTTP/1.1" 200 830 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:23:20.118Z INFO [shop] order 73240 read in 53 ms
+10.0.3.37 - - [28/Dec/2026:08:23:20 +0000] "GET /api/orders/73240 HTTP/1.1" 200 408 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:23:24.841Z ERROR [shop] order 42570 failed
+TypeError: Cannot destructure property 'name' of 'order.customer' as it is null.
+    at receiptAddress (/app/src/orders.js:14:11)
+    at formatOrder (/app/src/orders.js:22:16)
+    at getOrder (/app/src/orders.js:30:10)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at async cached (/app/src/cache.js:15:17)
+    at async /app/src/server.js:19:19
+10.0.3.14 - - [28/Dec/2026:08:23:24 +0000] "GET /api/orders/42570 HTTP/1.1" 500 26 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:23:43.989Z INFO [shop] order 15531 read in 52 ms
+10.0.3.34 - - [28/Dec/2026:08:23:43 +0000] "GET /api/orders/15531 HTTP/1.1" 200 400 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:24:14.622Z ERROR [shop] order 83626 failed
+TypeError: Cannot destructure property 'name' of 'order.customer' as it is null.
+    at receiptAddress (/app/src/orders.js:14:11)
+    at formatOrder (/app/src/orders.js:22:16)
+    at getOrder (/app/src/orders.js:30:10)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at async cached (/app/src/cache.js:15:17)
+    at async /app/src/server.js:19:19
+10.0.3.3 - - [28/Dec/2026:08:24:14 +0000] "GET /api/orders/83626 HTTP/1.1" 500 26 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:24:19.774Z WARN [shop] redis unavailable: connect ECONNREFUSED 10.0.3.9:6379
+2026-12-28T08:24:42.113Z ERROR [shop] order 90285 failed
+TypeError: Cannot destructure property 'name' of 'order.customer' as it is null.
+    at receiptAddress (/app/src/orders.js:14:11)
+    at formatOrder (/app/src/orders.js:22:16)
+    at getOrder (/app/src/orders.js:30:10)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at async cached (/app/src/cache.js:15:17)
+    at async /app/src/server.js:19:19
+10.0.3.34 - - [28/Dec/2026:08:24:42 +0000] "GET /api/orders/90285 HTTP/1.1" 500 26 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:25:16.678Z ERROR [shop] order 36136 failed
+TypeError: Cannot destructure property 'name' of 'order.customer' as it is null.
+    at receiptAddress (/app/src/orders.js:14:11)
+    at formatOrder (/app/src/orders.js:22:16)
+    at getOrder (/app/src/orders.js:30:10)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at async cached (/app/src/cache.js:15:17)
+    at async /app/src/server.js:19:19
+10.0.3.19 - - [28/Dec/2026:08:25:16 +0000] "GET /api/orders/36136 HTTP/1.1" 500 26 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:25:47.322Z INFO [shop] order 76605 read in 37 ms
+10.0.3.34 - - [28/Dec/2026:08:25:47 +0000] "GET /api/orders/76605 HTTP/1.1" 200 789 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:26:04.552Z ERROR [shop] order 78578 failed
+TypeError: Cannot destructure property 'name' of 'order.customer' as it is null.
+    at receiptAddress (/app/src/orders.js:14:11)
+    at formatOrder (/app/src/orders.js:22:16)
+    at getOrder (/app/src/orders.js:30:10)
+    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)
+    at async cached (/app/src/cache.js:15:17)
+    at async /app/src/server.js:19:19
+10.0.3.18 - - [28/Dec/2026:08:26:04 +0000] "GET /api/orders/78578 HTTP/1.1" 500 26 "https://shop.example/account" "Mozilla/5.0"
+2026-12-28T08:26:42.220Z INFO [shop] order 36553 read in 56 ms
+10.0.3.10 - - [28/Dec/2026:08:26:42 +0000] "GET /api/orders/36553 HTTP/1.1" 200 758 "https://shop.example/account" "Mozilla/5.0"
