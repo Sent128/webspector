@@ -328,9 +328,10 @@ function Patch({ patch: p, edit }: { patch: PatchFile; edit: ProposedEdit | unde
       ) : (
         <div className="border-l-4 border-warn-line bg-warn-bg px-4 py-2.5 text-sm">
           <p className="max-w-[78ch]">{status.why}</p>
-          {edit && <RawEdit edit={edit} />}
+          {!p.diff && edit && <RawEdit edit={edit} />}
         </div>
       )}
+      {!applies && p.diff && <DiffView diff={p.diff} label={`Diff ของ ${p.file} ที่ปิดข้อมูลลับแล้ว`} />}
     </section>
   );
 }

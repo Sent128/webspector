@@ -71,13 +71,17 @@ function ScanDetail({ id, scan }: { id: string; scan: WebScan }) {
     dispatchDiagnose({ type: "prefill", draft: { agent: "security", workspaceId: active?.id ?? null, scanId: id, logs: [], note: "" } });
     go({ page: "diagnose" });
   };
+  // The core stops after the TLS handshake when it cannot trust the certificate, so there is no
+  // response to describe and "no cookies" or "CORS not sent" would be claims nobody checked.
+  const answered = scan.status !== 0;
   return (
     <>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-y border-line bg-panel px-4 py-3">
         <div className="min-w-0">
           <p className="mono text-base font-semibold wrap-anywhere">{scan.finalUrl}</p>
           <p className="text-sm text-ink-2 tabular-nums">
-            HTTP {scan.status} · {scan.httpVersion} · {formatDateTime(scan.scannedAt)} · ส่งไป {scan.requestCount} request
+            {answered && `HTTP ${scan.status} · ${scan.httpVersion} · `}
+            {formatDateTime(scan.scannedAt)} · ส่งไป {scan.requestCount} request
           </p>
         </div>
         <Button onClick={diagnose}>ให้ AI จัดลำดับความเสี่ยง</Button>
@@ -87,29 +91,39 @@ function ScanDetail({ id, scan }: { id: string; scan: WebScan }) {
           <Section title="Findings" meta={`${scan.findings.length} รายการ`}>
             {scan.findings.length > 0 ? <Findings items={scan.findings} /> : <Empty title="ไม่พบปัญหาจากการตรวจแบบ passive">ผลนี้ไม่ได้แปลว่าไม่มีช่องโหว่ การสแกนดูเฉพาะสิ่งที่ server ตอบกลับมา</Empty>}
           </Section>
-          <Section title="Response headers" meta="ไม่รวม Set-Cookie">
-            <Facts className="mono" rows={scan.headers.map((h) => [h.name, h.value])} />
-          </Section>
+          {answered ? (
+            <Section title="Response headers" meta="ไม่รวม Set-Cookie">
+              <Facts className="mono" rows={scan.headers.map((h) => [h.name, h.value])} />
+            </Section>
+          ) : (
+            <Notice tone="warn" title="ยังไม่ได้ตรวจ headers, cookies, CORS และเวลาตอบสนอง">
+              แอปหยุดหลัง TLS handshake เพราะ certificate ไม่ผ่านการตรวจสอบ แก้ certificate แล้วสแกนใหม่
+            </Notice>
+          )}
         </div>
         <div className="min-w-0">
           <Section title="TLS และ certificate">
             <Tls tls={scan.tls} />
           </Section>
-          <Section title="เวลาตอบสนอง" meta={`${scan.timing.samples.length} ครั้ง · body ${formatBytes(scan.timing.bodyBytes)}`}>
-            <Timing timing={scan.timing} />
-          </Section>
-          <Section title="Cookies" meta="แอปไม่เก็บค่าของ cookie">
-            <Cookies scan={scan} />
-          </Section>
-          <Section title="CORS">
-            <Facts
-              rows={[
-                ["Allow-Origin", scan.cors.allowOrigin ? <span className="mono">{scan.cors.allowOrigin}</span> : "ไม่ได้ส่ง header นี้"],
-                ["Credentials", scan.cors.allowCredentials ? "อนุญาต" : "ไม่อนุญาต"],
-                ["Origin แปลกปลอม", scan.cors.reflectsOrigin ? <Bad>server ตอบรับ origin ที่ส่งไปลองกลับมาทั้งค่า</Bad> : "ไม่ถูกตอบรับกลับมา"],
-              ]}
-            />
-          </Section>
+          {answered && (
+            <>
+              <Section title="เวลาตอบสนอง" meta={`${scan.timing.samples.length} ครั้ง · body ${formatBytes(scan.timing.bodyBytes)}`}>
+                <Timing timing={scan.timing} />
+              </Section>
+              <Section title="Cookies" meta="แอปไม่เก็บค่าของ cookie">
+                <Cookies scan={scan} />
+              </Section>
+              <Section title="CORS">
+                <Facts
+                  rows={[
+                    ["Allow-Origin", scan.cors.allowOrigin ? <span className="mono">{scan.cors.allowOrigin}</span> : "ไม่ได้ส่ง header นี้"],
+                    ["Credentials", scan.cors.allowCredentials ? "อนุญาต" : "ไม่อนุญาต"],
+                    ["Origin แปลกปลอม", scan.cors.reflectsOrigin ? <Bad>server ตอบรับ origin ที่ส่งไปลองกลับมาทั้งค่า</Bad> : "ไม่ถูกตอบรับกลับมา"],
+                  ]}
+                />
+              </Section>
+            </>
+          )}
           <Section title="Redirects" meta={`${scan.redirects.length} ครั้ง`}>
             {scan.redirects.length === 0 ? (
               <p className="text-sm text-ink-2">ไม่มี redirect</p>

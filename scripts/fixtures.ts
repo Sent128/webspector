@@ -458,11 +458,40 @@ const diagnoses: Diagnosis[] = [
   },
 ];
 
+/** What the core returns when it stops after the TLS handshake. */
+const untrustedScan: WebScan = {
+  ...scan,
+  url: "https://old.siamcart.example",
+  finalUrl: "https://old.siamcart.example/",
+  redirects: [],
+  status: 0,
+  httpVersion: "",
+  headers: [],
+  tls: scan.tls && { ...scan.tls, trusted: false, trustError: "certificate หมดอายุแล้ว" },
+  cookies: [],
+  cors: { allowOrigin: null, allowCredentials: false, reflectsOrigin: false },
+  timing: { samples: [], medianTtfbMs: 0, medianTotalMs: 0, bodyBytes: 0 },
+  findings: [
+    {
+      rule: "tls.untrusted",
+      severity: "critical",
+      category: "tls",
+      title: "Certificate ไม่ผ่านการตรวจสอบ",
+      detail: "browser จะขึ้นหน้าเตือนก่อนเข้าเว็บ และผู้ใช้แยกไม่ออกว่าถูกดักกลางทางหรือไม่",
+      evidence: "certificate หมดอายุแล้ว",
+      remediation: "ออก certificate ใหม่แล้วตั้งให้ต่ออายุอัตโนมัติ",
+      location: "https://old.siamcart.example/",
+    },
+  ],
+  requestCount: 0,
+};
+
 const history: HistoryItem[] = [
   { id: "dx-bug", kind: "diagnosis", label: "หาต้นตอบัค: applyDiscount ไม่รองรับ coupon.limit ที่เป็น null", createdAt: "2026-12-29T04:41:00Z" },
   { id: "log-1", kind: "logs", label: "checkout-api-2026-12-29.log", createdAt: "2026-12-29T04:30:12Z" },
   { id: "scan-1", kind: "webScan", label: "https://www.siamcart.example/th", createdAt: "2026-12-29T04:21:08Z" },
   { id: "dx-arch", kind: "diagnosis", label: "สถาปัตยกรรม: orders-db ไม่มีตัวสำรอง", createdAt: "2026-12-28T09:05:00Z" },
+  { id: "scan-2", kind: "webScan", label: "https://old.siamcart.example/", createdAt: "2026-12-28T02:10:00Z" },
   { id: "dx-sec", kind: "diagnosis", label: "ความปลอดภัย: CORS ตอบรับทุก origin พร้อม credentials", createdAt: "2026-12-27T15:30:00Z" },
 ];
 
@@ -492,7 +521,7 @@ export const fixtures: Fixtures = {
   analysis,
   vulnerable,
   history,
-  scans: [{ id: "scan-1", value: scan }],
+  scans: [{ id: "scan-1", value: scan }, { id: "scan-2", value: untrustedScan }],
   logs: [batch],
   diagnoses,
   preview,

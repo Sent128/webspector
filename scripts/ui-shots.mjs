@@ -269,6 +269,11 @@ async function walkFull(browser, url, theme) {
   await app.shot("11-scan-running");
   await app.see("ส่งไป 7 request");
   await app.shot("12-scan-result", 3);
+  await app.page.select("main select", "scan-2");
+  await app.see("แอปหยุดหลัง TLS handshake");
+  expect(!(await app.page.evaluate(() => document.querySelector("main").innerText.includes("HTTP 0"))), "a scan without a response shows no HTTP status");
+  await app.shot("12-scan-untrusted");
+  await app.page.select("main select", "scan-1");
 
   await app.go("Logs");
   await app.fake(() => (window.__fake.dialog = "/Users/somchai/checkout-api-2026-12-29.log"));
@@ -414,16 +419,27 @@ const profile = await mkdtemp(path.join(tmpdir(), "webspector-chrome-"));
 const server = await createServer({ root, logLevel: "error", server: { port: 4178, strictPort: false, hmr: false } });
 await server.listen();
 const url = server.resolvedUrls.local[0];
-const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, userDataDir: profile, args: ["--no-first-run", "--force-color-profile=srgb"] });
-try {
-  const attempt = (name, run) => run.catch((e) => problem(name, e.message));
-  for (const theme of ["light", "dark"]) {
-    await attempt(`${theme} first run`, walkFirstRun(browser, url, theme));
-    await attempt(`${theme} full`, walkFull(browser, url, theme));
+// Each run gets its own browser, so they can go at the same time without stealing focus.
+const runs = [
+  ["light first run", (b) => walkFirstRun(b, url, "light")],
+  ["light full", (b) => walkFull(b, url, "light")],
+  ["dark first run", (b) => walkFirstRun(b, url, "dark")],
+  ["dark full", (b) => walkFull(b, url, "dark")],
+  ["bundle", (b) => walkBundle(b)],
+];
+async function inOwnBrowser([name, walk], i) {
+  const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, userDataDir: path.join(profile, String(i)), args: ["--no-first-run", "--force-color-profile=srgb"] });
+  try {
+    await walk(browser);
+  } catch (e) {
+    problem(name, e.message);
+  } finally {
+    await browser.close();
   }
-  await attempt("bundle", walkBundle(browser));
+}
+try {
+  await Promise.all(runs.map(inOwnBrowser));
 } finally {
-  await browser.close();
   await server.close();
   await rm(profile, { recursive: true, force: true });
 }
