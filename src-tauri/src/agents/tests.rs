@@ -73,7 +73,7 @@ fn a_diff_marked_applies_is_accepted_by_git_and_the_workspace_is_untouched() {
     let all: String = patches.iter().map(|p| p.diff.as_str()).collect();
     let file = dir.path().join("all.patch");
     std::fs::write(&file, all).unwrap();
-    let run = std::process::Command::new("git").args(["apply", "--verbose"]).arg(&file).current_dir(dir.path()).output().unwrap();
+    let run = std::process::Command::new("git").args(["-c", "core.autocrlf=false", "apply", "--verbose"]).arg(&file).current_dir(dir.path()).output().unwrap();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
     assert_eq!(std::fs::read_to_string(dir.path().join("a.js")).unwrap(), "const a = 1;\nconst b = 20;\nconst c = 3;\nconst d = 40;\n");
     assert_eq!(std::fs::read_to_string(dir.path().join("crlf.txt")).unwrap(), "one\r\n2\r\n");

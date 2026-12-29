@@ -39,9 +39,10 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
-      - run: cargo test --locked
+      - run: cargo test --locked --no-fail-fast
         working-directory: src-tauri
       - run: cargo clippy --locked --all-targets -- -D warnings
+        if: ${{ !cancelled() }}
         working-directory: src-tauri
       - name: Generated types match the Rust structs
         shell: bash

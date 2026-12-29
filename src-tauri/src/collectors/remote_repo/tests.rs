@@ -42,7 +42,7 @@ fn files(root: &Path) -> Vec<String> {
             if entry.is_dir() && !entry.is_symlink() {
                 folders.push(entry);
             } else {
-                found.push(entry.strip_prefix(root).unwrap().to_string_lossy().into_owned());
+                found.push(entry.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/"));
             }
         }
     }

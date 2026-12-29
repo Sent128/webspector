@@ -47,3 +47,8 @@ jobs:
           releaseBody: See the README for how to open the app the first time. The builds are not signed with a paid certificate.
           releaseDraft: true
           args: ${{ matrix.args }}
+      - name: The macOS app needs nothing but the system
+        if: runner.os == 'macOS'
+        run: |
+          libraries=$(otool -L src-tauri/target/universal-apple-darwin/release/webspector | grep '^\s' | grep -vE '^\s+/(usr/lib|System/Library)/' || true)
+          test -z "$libraries" || { echo "$libraries"; exit 1; }
