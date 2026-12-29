@@ -1,5 +1,6 @@
 const LOCALE = "th-TH-u-ca-gregory";
 const integer = new Intl.NumberFormat("en-US");
+const metric = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 4, notation: "compact" });
 const dateTime = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
 const dateOnly = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short", year: "numeric" });
 const logTime = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
@@ -8,6 +9,8 @@ const shortTime = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "shor
 
 export const formatShortTime = (iso: string) => shortTime.format(new Date(iso));
 export const formatCount = (n: number) => integer.format(n);
+/** Metric values run from fractions to billions, so keep four significant digits. */
+export const formatMetric = (n: number) => metric.format(n);
 export const formatDateTime = (iso: string) => dateTime.format(new Date(iso));
 export const formatDate = (iso: string) => dateOnly.format(new Date(iso));
 export const formatLogTime = (iso: string) => logTime.format(new Date(iso));

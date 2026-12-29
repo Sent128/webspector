@@ -1,18 +1,19 @@
-//! OTLP JSON traces and logs: error spans, error log records and service-to-service calls.
+//! OTLP JSON: error spans, error log records, service-to-service calls and metrics.
 
 use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
+use super::metrics;
 use crate::error::{AppError, Result};
 use crate::types::{EventKind, LogEvent, LogLevel, RawLogs, ServiceDependency};
 
-/// Accepts `resourceSpans` and `resourceLogs` at the top level or under `result`.
+/// Accepts `resourceSpans`, `resourceLogs` and `resourceMetrics` at the top level or under `result`.
 pub fn parse(document: &Value) -> Result<RawLogs> {
     let root = document.get("result").unwrap_or(document);
-    if root.get("resourceSpans").is_none() && root.get("resourceLogs").is_none() {
-        return Err(AppError::Invalid("ไม่พบ resourceSpans หรือ resourceLogs ไฟล์นี้ไม่ใช่ OTLP JSON".into()));
+    if ["resourceSpans", "resourceLogs", "resourceMetrics"].iter().all(|key| root.get(*key).is_none()) {
+        return Err(AppError::Invalid("ไม่พบ resourceSpans, resourceLogs หรือ resourceMetrics ไฟล์นี้ไม่ใช่ OTLP JSON".into()));
     }
     let mut logs = RawLogs::default();
     let mut spans = Vec::new();
@@ -34,7 +35,35 @@ pub fn parse(document: &Value) -> Result<RawLogs> {
             logs.events.extend(log_event(record, service.clone()));
         }
     }
+    read_metrics(root, &mut logs);
     Ok(logs)
+}
+
+/// One series per service, metric and attribute set, as OTLP defines them.
+fn read_metrics(root: &Value, logs: &mut RawLogs) {
+    type Points = Vec<(DateTime<Utc>, f64)>;
+    let mut series: BTreeMap<(String, String), Points> = BTreeMap::new();
+    for resource in list(root, "resourceMetrics") {
+        let service = attribute(&resource["resource"], &["service.name"]);
+        for metric in list(resource, "scopeMetrics").iter().flat_map(|scope| list(scope, "metrics")) {
+            let average = metric.get("histogram").is_some() || metric.get("exponentialHistogram").is_some() || metric.get("summary").is_some();
+            for point in ["gauge", "sum", "histogram", "exponentialHistogram", "summary"].iter().flat_map(|kind| list(&metric[*kind], "dataPoints")) {
+                let number = |key: &str| point[key].as_f64().or_else(|| integer(&point[key]).map(|n| n as f64));
+                let value = if average { number("sum").zip(number("count").filter(|n| *n > 0.0)).map(|(sum, n)| sum / n) } else { number("asDouble").or_else(|| number("asInt")) };
+                let (Some(value), Some(at)) = (value, nanos(&point["timeUnixNano"]).map(DateTime::from_timestamp_nanos)) else { continue };
+                let labels: Vec<String> = list(point, "attributes").iter()
+                    .filter_map(|a| Some(format!("{}={}", a["key"].as_str()?, text(&a["value"])?))).collect();
+                let mut name: Vec<String> = service.iter().cloned().collect();
+                name.push(metric["name"].as_str().unwrap_or("metric").into());
+                if !labels.is_empty() { name.push(format!("{{{}}}", labels.join(", "))); }
+                if average { name.push("(ค่าเฉลี่ย)".into()); }
+                let unit = metric["unit"].as_str().unwrap_or_default().to_string();
+                series.entry((name.join(" "), unit)).or_default().push((at, value));
+            }
+        }
+    }
+    logs.metrics.extend(series.into_iter().filter_map(|((name, unit), points)| metrics::summarize(name, Some(unit), points)));
+    metrics::limit(&mut logs.metrics, &mut logs.warnings);
 }
 
 struct Span<'a> {
@@ -249,6 +278,29 @@ mod tests {
 
     fn edges(logs: &RawLogs) -> Vec<(&str, &str, u32)> {
         logs.dependencies.iter().map(|d| (d.from.as_str(), d.to.as_str(), d.calls)).collect()
+    }
+
+    #[test]
+    fn metrics_become_one_summary_per_service_name_and_attributes() {
+        let point = |second: u64, value: Value, route: &str| {
+            let mut p = json!({ "timeUnixNano": (second * 1_000_000_000).to_string(), "attributes": attributes(&[("route", string(route))]) });
+            p.as_object_mut().unwrap().extend(value.as_object().unwrap().clone());
+            p
+        };
+        let document = json!({ "resourceMetrics": [{
+            "resource": { "attributes": attributes(&[("service.name", string("web"))]) },
+            "scopeMetrics": [{ "metrics": [
+                { "name": "queue.size", "unit": "1", "gauge": { "dataPoints": [point(1, json!({ "asInt": "3" }), "/a"), point(2, json!({ "asInt": "7" }), "/a"), point(2, json!({ "asDouble": 1.5 }), "/b")] } },
+                { "name": "http.duration", "unit": "ms", "histogram": { "dataPoints": [point(1, json!({ "sum": 500.0, "count": "4" }), "/a"), point(2, json!({ "count": "0" }), "/a")] } }
+            ] }]
+        }] });
+        let logs = parse(&document).unwrap();
+        let found: Vec<_> = logs.metrics.iter().map(|m| (m.name.as_str(), m.unit.as_deref(), m.samples, m.max)).collect();
+        assert_eq!(found, [
+            ("web http.duration {route=/a} (ค่าเฉลี่ย)", Some("ms"), 1, 125.0),
+            ("web queue.size {route=/a}", Some("1"), 2, 7.0),
+            ("web queue.size {route=/b}", Some("1"), 1, 1.5),
+        ]);
     }
 
     #[test]

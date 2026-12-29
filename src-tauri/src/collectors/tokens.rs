@@ -15,11 +15,11 @@ pub async fn check(net: &Net, slot: SecretSlot, secret: &str, base_url: Option<&
         SecretSlot::GitLab => gitlab(net, secret, base_url.unwrap_or("https://gitlab.com")).await,
         SecretSlot::Datadog => Ok(unknown(
             slot,
-            "Datadog ไม่มี API ที่บอก scope ของ token ได้แน่นอน ตรวจเองว่า token มีเพียง logs_read_data และ logs_read_index_data",
+            "Datadog ไม่มี API ที่บอก scope ของ token ได้แน่นอน ตรวจเองว่า token มีเพียง logs_read_data, logs_read_index_data และ timeseries_query ถ้าดึง metric",
         )),
         SecretSlot::AwsAccessKeyId | SecretSlot::AwsSecretAccessKey | SecretSlot::AwsSessionToken => Ok(unknown(
             slot,
-            "แอปอ่านสิทธิ์ของ AWS key ไม่ได้ ใช้ IAM user หรือ role ที่มีเพียง logs:FilterLogEvents และอย่าใช้ key ของ root account",
+            "แอปอ่านสิทธิ์ของ AWS key ไม่ได้ ใช้ IAM user หรือ role ที่มีเพียง logs:FilterLogEvents และ cloudwatch:GetMetricData ถ้าดึง metric และอย่าใช้ key ของ root account",
         )),
         SecretSlot::Anthropic if secret.trim().starts_with("sk-ant-admin") => Ok(admin_key(slot)),
         SecretSlot::OpenAi if secret.trim().starts_with("sk-admin-") => Ok(admin_key(slot)),

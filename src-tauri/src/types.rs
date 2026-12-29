@@ -180,6 +180,18 @@ wire! {
         pub max_duration_ms: Option<f64>,
     }
     pub struct ServiceDependency { pub from: String, pub to: String, pub calls: u32 }
+    /// One metric over the period of the batch.
+    pub struct MetricSeries {
+        pub name: String,
+        pub unit: Option<String>,
+        pub samples: u32,
+        pub min: f64,
+        pub avg: f64,
+        pub max: f64,
+        pub peak_at: DateTime<Utc>,
+        pub last: f64,
+        pub last_at: DateTime<Utc>,
+    }
     /// Sanitized and deduplicated. This is the only log shape the UI, storage and AI see.
     pub struct LogBatch {
         pub id: String,
@@ -190,6 +202,7 @@ wire! {
         pub kept_events: u32,
         pub groups: Vec<ErrorGroup>,
         pub dependencies: Vec<ServiceDependency>,
+        pub metrics: Vec<MetricSeries>,
         pub redactions: Vec<RedactionCount>,
         pub warnings: Vec<String>,
     }
@@ -203,6 +216,7 @@ pub struct RawLogs {
     /// Only WARN and above, 5xx, and slow queries.
     pub events: Vec<LogEvent>,
     pub dependencies: Vec<ServiceDependency>,
+    pub metrics: Vec<MetricSeries>,
     pub warnings: Vec<String>,
 }
 
@@ -212,8 +226,10 @@ pub struct RawLogs {
 pub enum ConnectorConfig {
     Sentry { base_url: String, organization: String, project: Option<String> },
     /// `site` is the API host suffix such as `datadoghq.com` or `us3.datadoghq.com`.
-    Datadog { site: String, query: String },
-    CloudWatch { region: String, log_group: String, filter_pattern: Option<String> },
+    /// `metric_query` is optional and uses Datadog's metric query language.
+    Datadog { site: String, query: String, metric_query: Option<String> },
+    /// `metric_query` is a CloudWatch metric expression, such as a Metrics Insights `SELECT`.
+    CloudWatch { region: String, log_group: String, filter_pattern: Option<String>, metric_query: Option<String> },
     Jaeger { base_url: String, service: String },
 }
 

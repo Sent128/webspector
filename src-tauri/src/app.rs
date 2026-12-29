@@ -158,18 +158,18 @@ impl App {
                 (LogSource::Sentry, format!("Sentry {organization}"),
                  collectors::sentry::fetch(&self.net, base_url, organization, project.as_deref(), &token, hours).await?)
             }
-            ConnectorConfig::Datadog { site, query } => {
+            ConnectorConfig::Datadog { site, query, metric_query } => {
                 let token = self.secret(SecretSlot::Datadog)?;
-                (LogSource::Datadog, format!("Datadog {query}"), collectors::datadog::fetch(&self.net, site, query, &token, hours).await?)
+                (LogSource::Datadog, format!("Datadog {query}"), collectors::datadog::fetch(&self.net, site, query, metric_query.as_deref(), &token, hours).await?)
             }
-            ConnectorConfig::CloudWatch { region, log_group, filter_pattern } => {
+            ConnectorConfig::CloudWatch { region, log_group, filter_pattern, metric_query } => {
                 let aws = AwsCredentials {
                     access_key_id: self.secret(SecretSlot::AwsAccessKeyId)?,
                     secret_access_key: self.secret(SecretSlot::AwsSecretAccessKey)?,
                     session_token: self.optional_secret(SecretSlot::AwsSessionToken)?,
                 };
                 (LogSource::CloudWatch, format!("CloudWatch {log_group}"),
-                 collectors::cloudwatch::fetch(&self.net, region, log_group, filter_pattern.as_deref(), &aws, hours).await?)
+                 collectors::cloudwatch::fetch(&self.net, region, log_group, filter_pattern.as_deref(), metric_query.as_deref(), &aws, hours).await?)
             }
             ConnectorConfig::Jaeger { base_url, service } =>
                 (LogSource::Jaeger, format!("Jaeger {service}"), collectors::jaeger::fetch(&self.net, base_url, service, hours).await?),
@@ -181,7 +181,7 @@ impl App {
     async fn store_logs(&self, source: LogSource, label: String, raw: RawLogs) -> Result<LogBatch> {
         let sanitizer = Sanitizer::new(&self.db.settings()?.custom_rules)?;
         let batch = blocking(move || {
-            let RawLogs { total, mut events, mut dependencies, mut warnings } = raw;
+            let RawLogs { total, mut events, mut dependencies, mut metrics, mut warnings } = raw;
             for e in &mut events {
                 if e.frames.is_empty() { e.frames = collectors::logs::parse_stack(&e.raw); }
                 // Before grouping, or one error seen by a hundred customers becomes a hundred
@@ -196,6 +196,7 @@ impl App {
                 let mut clean = |s: &mut String| sanitizer.clean_string(s, &mut tally);
                 clean(&mut label);
                 warnings.iter_mut().for_each(&mut clean);
+                for m in &mut metrics { clean(&mut m.name); }
                 for d in &mut dependencies { clean(&mut d.from); clean(&mut d.to); }
                 for g in &mut groups {
                     clean(&mut g.title);
@@ -204,7 +205,7 @@ impl App {
                     for f in &mut g.frames { clean(&mut f.file); if let Some(n) = &mut f.function { clean(n); } }
                 }
             }
-            Ok(LogBatch { id: new_id(), source, label, imported_at: Utc::now(), total_events: total, kept_events, groups, dependencies, redactions: tally.counts(), warnings })
+            Ok(LogBatch { id: new_id(), source, label, imported_at: Utc::now(), total_events: total, kept_events, groups, dependencies, metrics, redactions: tally.counts(), warnings })
         })
         .await?;
         self.db.insert(&batch.id, HistoryKind::Logs, &batch.label, batch.imported_at, &batch)?;
@@ -302,7 +303,7 @@ impl App {
     async fn embedding_host(&self, settings: &Settings) -> Result<url::Url> {
         let base = llm::parse_base(&settings.ollama_url)?;
         if !crate::net::is_local(&base).await {
-            return Err(AppError::Invalid("สร้าง embedding ได้เฉพาะกับ Ollama ในเครื่องหรือเครือข่ายภายใน เพราะต้องใช้ source code ที่ยังไม่ผ่านการกรอง".into()));
+            return Err(AppError::Invalid("สร้าง embedding ได้เฉพาะกับ Ollama ในเครื่องหรือเครือข่ายภายใน เพราะต้องส่ง source code ทั้ง workspace".into()));
         }
         Ok(base)
     }

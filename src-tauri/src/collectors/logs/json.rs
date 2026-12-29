@@ -40,7 +40,7 @@ pub fn read_documents(text: &str, out: &mut Collected) -> serde_json::Result<()>
 }
 
 pub fn read_object(mut map: Map<String, Value>, out: &mut Collected) {
-    if map.contains_key("resourceSpans") || map.contains_key("resourceLogs") {
+    if ["resourceSpans", "resourceLogs", "resourceMetrics"].iter().any(|k| map.contains_key(*k)) {
         match otlp::parse(&Value::Object(map)) {
             Ok(logs) => out.merge(logs),
             Err(e) => out.logs.warnings.push(e.to_string()),

@@ -1,23 +1,51 @@
-//! Datadog log search.
+//! Datadog log search and metric queries.
 
 use chrono::{DateTime, Utc};
 use reqwest::header::{CONTENT_TYPE, HeaderValue};
 use serde_json::{Value, json};
 use url::Url;
 
+use super::metrics;
 use crate::error::{AppError, Result};
 use crate::net::{Net, ReadRequest, api_url, bearer};
-use crate::types::{EventKind, LogEvent, LogLevel, RawLogs};
+use crate::types::{EventKind, LogEvent, LogLevel, MetricSeries, RawLogs};
 
 const SERVICE: &str = "Datadog";
 const PAGE_SIZE: u32 = 200;
 const MAX_PAGES: usize = 3;
 
-pub async fn fetch(net: &Net, site: &str, query: &str, token: &str, hours: u32) -> Result<RawLogs> {
+pub async fn fetch(net: &Net, site: &str, query: &str, metric_query: Option<&str>, token: &str, hours: u32) -> Result<RawLogs> {
     if !site.contains('.') || !site.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-') {
         return Err(AppError::Invalid("Datadog site ต้องเป็นชื่อ host เช่น datadoghq.com หรือ us3.datadoghq.com".into()));
     }
-    search(net, api_url(&format!("https://api.{site}"), &["api", "v2", "logs", "events", "search"])?, query, token, hours).await
+    let base = format!("https://api.{site}");
+    let mut logs = search(net, api_url(&base, &["api", "v2", "logs", "events", "search"])?, query, token, hours).await?;
+    if let Some(query) = metric_query.filter(|q| !q.trim().is_empty()) {
+        match timeseries(net, api_url(&base, &["api", "v1", "query"])?, query, token, hours).await {
+            Ok(found) => logs.metrics = found,
+            Err(error) => logs.warnings.push(format!("ดึง metric จาก Datadog ไม่ได้: {error}")),
+        }
+        metrics::limit(&mut logs.metrics, &mut logs.warnings);
+    }
+    Ok(logs)
+}
+
+async fn timeseries(net: &Net, mut url: Url, query: &str, token: &str, hours: u32) -> Result<Vec<MetricSeries>> {
+    let now = Utc::now().timestamp();
+    url.query_pairs_mut()
+        .append_pair("from", &(now - i64::from(hours) * 3600).to_string())
+        .append_pair("to", &now.to_string())
+        .append_pair("query", query.trim());
+    let reply = net.json(SERVICE, ReadRequest::Get { url, headers: bearer(token)? }).await?;
+    if let Some(error) = reply["error"].as_str().filter(|e| !e.is_empty()) {
+        return Err(AppError::Upstream(format!("Datadog: {error}")));
+    }
+    Ok(reply["series"].as_array().into_iter().flatten().filter_map(|series| {
+        let points = series["pointlist"].as_array()?.iter()
+            .filter_map(|p| Some((DateTime::from_timestamp_millis(p[0].as_f64()? as i64)?, p[1].as_f64()?))).collect();
+        let name = series["expression"].as_str().or(series["metric"].as_str())?;
+        metrics::summarize(name.into(), series["unit"][0]["short_name"].as_str().map(Into::into), points)
+    }).collect())
 }
 
 async fn search(net: &Net, url: Url, query: &str, token: &str, hours: u32) -> Result<RawLogs> {
@@ -117,6 +145,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn metric_points_become_one_summary_per_series() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET")).respond_with(ResponseTemplate::new(200).set_body_json(json!({ "status": "ok", "series": [
+            { "metric": "trace.http.p95", "expression": "p95:trace.http{service:web}", "unit": [{ "short_name": "ms" }, null], "pointlist": [[1681683300000.0, 120.0], [1681683360000.0, null], [1681683420000.0, 900.0]] },
+            { "metric": "empty", "pointlist": [] }
+        ] }))).mount(&server).await;
+        let found = timeseries(&fast_net(), Url::parse(&server.uri()).unwrap(), " p95:trace.http{service:web} ", "t", 2).await.unwrap();
+        let [m] = found.as_slice() else { panic!("{found:?}") };
+        assert_eq!((m.name.as_str(), m.unit.as_deref(), m.samples, m.avg, m.max), ("p95:trace.http{service:web}", Some("ms"), 2, 510.0, 900.0));
+        assert_eq!(m.peak_at.timestamp(), 1681683420);
+        let request = &server.received_requests().await.unwrap()[0];
+        let sent: std::collections::HashMap<_, _> = request.url.query_pairs().into_owned().collect();
+        assert_eq!(sent["query"], "p95:trace.http{service:web}");
+        assert_eq!(sent["to"].parse::<i64>().unwrap() - sent["from"].parse::<i64>().unwrap(), 7200);
+        assert_eq!(request.headers["authorization"], "Bearer t");
+    }
+
+    #[tokio::test]
     async fn follows_the_cursor_for_at_most_three_pages() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
@@ -172,7 +218,7 @@ mod tests {
     #[tokio::test]
     async fn a_site_that_is_not_a_host_name_is_rejected() {
         for site in ["", "localhost", "datadoghq.com/evil", "a@b.com", "x.com#"] {
-            assert!(matches!(fetch(&fast_net(), site, "*", "tok", 1).await, Err(AppError::Invalid(_))), "{site}");
+            assert!(matches!(fetch(&fast_net(), site, "*", None, "tok", 1).await, Err(AppError::Invalid(_))), "{site}");
         }
     }
 }

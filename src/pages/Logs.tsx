@@ -2,13 +2,13 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useMemo, useState } from "react";
 import { HistoryPicker } from "../components/HistoryPicker";
 import { LogGroups } from "../components/LogGroups";
-import { RedactionCounts } from "../components/Redaction";
+import { RedactedText, RedactionCounts } from "../components/Redaction";
 import { ActionError, Button, Empty, Facts, Field, Loaded, Loading, Notice, PageHeader, Section } from "../components/ui";
 import { useAction } from "../hooks/useAction";
 import { useApp } from "../hooks/useApp";
 import { useResource } from "../hooks/useResource";
 import { isBusy } from "../lib/diagnose";
-import { formatCount, formatDateTime } from "../lib/format";
+import { formatCount, formatDateTime, formatMetric } from "../lib/format";
 import { ipc } from "../lib/ipc";
 import { connectorLabel, logSourceLabel } from "../lib/labels";
 import type { LogBatch } from "../types/generated/LogBatch";
@@ -180,6 +180,37 @@ function BatchDetail({ batch }: { batch: LogBatch }) {
               <p className="text-sm text-ink-2">{busy ? "มีงานวินิจฉัยที่ยังไม่เสร็จ รอให้เสร็จหรือยกเลิกก่อน" : "ขั้นต่อไปคือตรวจ payload ยังไม่มีอะไรถูกส่ง"}</p>
             </div>
           )}
+        </Section>
+      )}
+      {batch.metrics.length > 0 && (
+        <Section title="Metrics" meta={`${batch.metrics.length} ชุดในช่วงเวลาเดียวกัน`}>
+          <table className="tbl">
+            <thead>
+              <tr>
+                <th>ชื่อ</th>
+                <th className="num w-24">ต่ำสุด</th>
+                <th className="num w-24">เฉลี่ย</th>
+                <th className="num w-24">สูงสุด</th>
+                <th className="w-40">สูงสุดเมื่อ</th>
+                <th className="num w-24">ล่าสุด</th>
+              </tr>
+            </thead>
+            <tbody>
+              {batch.metrics.map((m) => (
+                <tr key={`${m.name} ${m.unit}`}>
+                  <td className="mono wrap-anywhere">
+                    <RedactedText text={m.name} />
+                    {m.unit && <span className="text-ink-3"> ({m.unit})</span>}
+                  </td>
+                  <td className="num">{formatMetric(m.min)}</td>
+                  <td className="num">{formatMetric(m.avg)}</td>
+                  <td className="num">{formatMetric(m.max)}</td>
+                  <td className="tabular-nums">{formatDateTime(m.peakAt)}</td>
+                  <td className="num">{formatMetric(m.last)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </Section>
       )}
       {batch.dependencies.length > 0 && (

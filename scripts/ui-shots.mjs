@@ -279,6 +279,7 @@ async function walkFull(browser, url, theme) {
   await app.fake(() => (window.__fake.dialog = "/Users/somchai/checkout-api-2026-12-29.log"));
   await app.click("Import ไฟล์");
   await app.see("รวมเป็น 5 กลุ่ม");
+  await app.see("CPUUtilization checkout-api");
   await app.shot("13-logs");
   await app.click("TypeError: Cannot read", "main td button");
   await app.shot("14-logs-detail", 2);

@@ -39,7 +39,7 @@ const settings: Settings = {
   maxPayloadTokens: 24000,
   connectors: [
     { kind: "sentry", baseUrl: "https://sentry.io", organization: "siamcart", project: "checkout-api" },
-    { kind: "cloudWatch", region: "ap-southeast-1", logGroup: "/ecs/siamcart/checkout-api", filterPattern: null },
+    { kind: "cloudWatch", region: "ap-southeast-1", logGroup: "/ecs/siamcart/checkout-api", filterPattern: null, metricQuery: 'SELECT AVG(CPUUtilization) FROM "AWS/ECS"' },
     { kind: "jaeger", baseUrl: "http://10.0.4.20:16686", service: "checkout-api" },
   ],
 };
@@ -248,6 +248,11 @@ const batch: LogBatch = {
   dependencies: [
     { from: "checkout-api", to: "orders-db", calls: 48211 },
     { from: "checkout-api", to: "payment-gateway", calls: 9120 },
+  ],
+  metrics: [
+    { name: "CPUUtilization checkout-api", unit: "Percent", samples: 288, min: 11.2, avg: 38.4127, max: 97.8, peakAt: "2026-12-29T03:02:00Z", last: 41.9, lastAt: "2026-12-29T04:25:00Z" },
+    { name: "DatabaseConnections orders-db", unit: null, samples: 288, min: 12, avg: 64.2, max: 100, peakAt: "2026-12-29T03:11:00Z", last: 71, lastAt: "2026-12-29T04:25:00Z" },
+    { name: "NetworkTxBytes checkout-api", unit: "Bytes", samples: 288, min: 1204400, avg: 48211903, max: 4096000000, peakAt: "2026-12-29T03:04:00Z", last: 51200331, lastAt: "2026-12-29T04:25:00Z" },
   ],
   redactions: [
     { kind: "jwt", count: 1842 },

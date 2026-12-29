@@ -33,6 +33,7 @@ impl Evidence {
         match agent {
             AgentKind::BugTriage => {
                 add("production errors".into(), self.groups.iter().map(error_group).collect());
+                add("metrics in the same period".into(), metrics(&self.logs));
                 for w in &self.windows { add(format!("source {} from line {}", w.file, w.start_line), window(w)); }
                 add("recent commits touching this code".into(), self.commits.iter().map(commit).collect());
                 for c in &self.related { add(format!("related code {} from line {}", c.file, c.start_line), c.text.clone()); }
@@ -46,6 +47,7 @@ impl Evidence {
                 let calls: String = self.logs.iter().flat_map(|l| &l.dependencies)
                     .map(|d| format!("{} -> {} ({} calls)\n", d.from, d.to, d.calls)).collect();
                 add("service calls seen in traces".into(), calls);
+                add("metrics".into(), metrics(&self.logs));
                 add("most frequent production errors".into(), self.groups.iter().map(headline).collect());
                 for (path, text) in &self.config_files { add(format!("file {path}"), text.clone()); }
             }
@@ -93,6 +95,13 @@ fn window(w: &SourceWindow) -> String {
 
 fn commit((c, diff): &(CommitInfo, String)) -> String {
     format!("commit {} at {}\n{}\n{diff}\n\n", c.id, c.timestamp, c.summary)
+}
+
+fn metrics(logs: &[LogBatch]) -> String {
+    logs.iter().flat_map(|l| &l.metrics).map(|m| {
+        let unit = m.unit.as_deref().map(|u| format!(" {u}")).unwrap_or_default();
+        format!("{}: min {:.4}, avg {:.4}, max {:.4}{unit} at {}, last {:.4} at {}, {} samples\n", m.name, m.min, m.avg, m.max, m.peak_at, m.last, m.last_at, m.samples)
+    }).collect()
 }
 
 fn dependencies(list: &[Dependency]) -> String {

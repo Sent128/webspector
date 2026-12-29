@@ -75,6 +75,7 @@ impl Collected {
         self.logs.total = self.logs.total.saturating_add(other.total);
         self.logs.events.extend(other.events);
         self.logs.dependencies.extend(other.dependencies);
+        self.logs.metrics.extend(other.metrics);
         self.logs.warnings.extend(other.warnings);
     }
 }

@@ -37,8 +37,8 @@ const GROUPS: { title: string; slots: SlotSpec[] }[] = [
     title: "Observability",
     slots: [
       { slot: "sentry", name: "Sentry auth token", hint: "Scope event:read, project:read และ org:read", checkable: { host: "https://sentry.io" } },
-      { slot: "datadog", name: "Datadog token", hint: "สิทธิ์ logs_read_data", checkable: { host: null } },
-      { slot: "awsAccessKeyId", name: "AWS access key ID", hint: "ใช้ IAM user ที่ policy มีแค่ logs:FilterLogEvents แอปตรวจ IAM policy ให้ไม่ได้" },
+      { slot: "datadog", name: "Datadog token", hint: "สิทธิ์ logs_read_data และ timeseries_query ถ้าดึง metric", checkable: { host: null } },
+      { slot: "awsAccessKeyId", name: "AWS access key ID", hint: "ใช้ IAM user ที่ policy มีแค่ logs:FilterLogEvents และ cloudwatch:GetMetricData ถ้าดึง metric แอปตรวจ IAM policy ให้ไม่ได้" },
       { slot: "awsSecretAccessKey", name: "AWS secret access key", hint: "คู่กับ access key ID ด้านบน" },
       { slot: "awsSessionToken", name: "AWS session token", hint: "ใส่เฉพาะเมื่อใช้ credential ชั่วคราว" },
     ],

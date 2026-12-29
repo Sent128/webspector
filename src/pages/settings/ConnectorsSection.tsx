@@ -25,21 +25,23 @@ const KINDS: Record<Kind, { name: string; blank: ConnectorConfig; token: string;
   },
   datadog: {
     name: "Datadog",
-    blank: { kind: "datadog", site: "datadoghq.com", query: "status:error" },
-    token: "ใช้ Datadog token ที่มีสิทธิ์อ่าน logs",
+    blank: { kind: "datadog", site: "datadoghq.com", query: "status:error", metricQuery: null },
+    token: "ใช้ Datadog token ที่มีสิทธิ์อ่าน logs และ timeseries_query ถ้าดึง metric",
     fields: [
       { key: "site", label: "Site", placeholder: "us3.datadoghq.com" },
       { key: "query", label: "Log query", placeholder: "service:checkout status:error" },
+      { key: "metricQuery", label: "Metric query", placeholder: "avg:system.cpu.user{service:checkout}", hint: "เว้นว่างถ้าไม่ดึง metric", optional: true },
     ],
   },
   cloudWatch: {
     name: "CloudWatch",
-    blank: { kind: "cloudWatch", region: "ap-southeast-1", logGroup: "", filterPattern: null },
-    token: "ใช้ AWS access key ที่ policy มีแค่ logs:FilterLogEvents",
+    blank: { kind: "cloudWatch", region: "ap-southeast-1", logGroup: "", filterPattern: null, metricQuery: null },
+    token: "ใช้ AWS access key ที่ policy มีแค่ logs:FilterLogEvents และ cloudwatch:GetMetricData ถ้าดึง metric",
     fields: [
       { key: "region", label: "Region" },
       { key: "logGroup", label: "Log group", placeholder: "/ecs/checkout" },
       { key: "filterPattern", label: "Filter pattern", hint: "เว้นว่างเพื่อดึงทั้งหมด", optional: true },
+      { key: "metricQuery", label: "Metric expression", placeholder: 'SELECT AVG(CPUUtilization) FROM "AWS/ECS"', hint: "Metrics Insights หรือ SEARCH เว้นว่างถ้าไม่ดึง metric", optional: true },
     ],
   },
   jaeger: {
@@ -61,7 +63,7 @@ export function ConnectorsSection({ draft, edit }: SectionProps) {
   return (
     <Section
       title="Connectors"
-      meta="ดึง logs และ traces แบบอ่านอย่างเดียว"
+      meta="ดึง logs, traces และ metrics แบบอ่านอย่างเดียว"
       actions={
         <>
           <select className="input !w-40" aria-label="ชนิดของ connector" value={kind} onChange={(e) => setKind(e.target.value as Kind)}>

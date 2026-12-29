@@ -1,32 +1,72 @@
-//! CloudWatch Logs `FilterLogEvents`, signed with SigV4.
+//! CloudWatch Logs `FilterLogEvents` and CloudWatch `GetMetricData`, signed with SigV4.
 
 mod sigv4;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::{Value, json};
 use url::Url;
 
-use crate::collectors::logs;
+use crate::collectors::{logs, metrics};
 use crate::error::{AppError, Result};
 use crate::net::{Net, ReadRequest, Reply, api_url};
-use crate::types::RawLogs;
+use crate::types::{MetricSeries, RawLogs};
 
 const SERVICE: &str = "CloudWatch";
 const MAX_PAGES: usize = 5;
 
 pub struct AwsCredentials { pub access_key_id: String, pub secret_access_key: String, pub session_token: Option<String> }
 
-pub async fn fetch(net: &Net, region: &str, log_group: &str, filter: Option<&str>, aws: &AwsCredentials, hours: u32) -> Result<RawLogs> {
+/// One read-only API operation.
+struct Operation { service: &'static str, content_type: &'static str, target: &'static str, permission: &'static str, missing: &'static str }
+
+const LOGS: Operation = Operation {
+    service: "logs", content_type: "application/x-amz-json-1.1", target: "Logs_20140328.FilterLogEvents",
+    permission: "logs:FilterLogEvents กับ log group ที่เลือก", missing: "log group",
+};
+const METRICS: Operation = Operation {
+    service: "monitoring", content_type: "application/x-amz-json-1.0", target: "GraniteServiceVersion20100801.GetMetricData",
+    permission: "cloudwatch:GetMetricData", missing: "metric",
+};
+
+pub async fn fetch(net: &Net, region: &str, log_group: &str, filter: Option<&str>, metric_query: Option<&str>, aws: &AwsCredentials, hours: u32) -> Result<RawLogs> {
     if region.is_empty() || !region.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
         return Err(AppError::Invalid("AWS region ไม่ถูกต้อง ตัวอย่างที่ใช้ได้: ap-southeast-1".into()));
     }
     let partition = if region.starts_with("cn-") { ".cn" } else { "" };
-    let endpoint = api_url(&format!("https://logs.{region}.amazonaws.com{partition}"), &[""])?;
-    let collected = collect(net, &endpoint, region, log_group, filter, aws, hours).await?;
+    let endpoint = |service: &str| api_url(&format!("https://{service}.{region}.amazonaws.com{partition}"), &[""]);
+    let collected = collect(net, &endpoint(LOGS.service)?, region, log_group, filter, aws, hours).await?;
     let mut logs = logs::parse("cloudwatch.log", &collected.text)?;
     logs.warnings.extend(collected.warnings);
+    if let Some(expression) = metric_query.filter(|q| !q.trim().is_empty()) {
+        match metric_data(net, &endpoint(METRICS.service)?, region, expression, aws, hours).await {
+            Ok((found, warnings)) => { logs.metrics = found; logs.warnings.extend(warnings); }
+            Err(error) => logs.warnings.push(format!("ดึง metric จาก CloudWatch ไม่ได้: {error}")),
+        }
+        metrics::limit(&mut logs.metrics, &mut logs.warnings);
+    }
     Ok(logs)
+}
+
+async fn metric_data(net: &Net, endpoint: &Url, region: &str, expression: &str, aws: &AwsCredentials, hours: u32) -> Result<(Vec<MetricSeries>, Vec<String>)> {
+    let end = Utc::now().timestamp();
+    // About 60 points, in whole minutes as the API requires.
+    let period = i64::from(hours) * 60;
+    let body = json!({
+        "MetricDataQueries": [{ "Id": "q1", "Expression": expression.trim(), "Period": period }],
+        "StartTime": end - i64::from(hours) * 3600,
+        "EndTime": end,
+    });
+    let reply = request(net, endpoint, region, &METRICS, aws, body.to_string().into_bytes()).await?;
+    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let found = list(&reply["MetricDataResults"]).iter().filter_map(|series| {
+        let points = list(&series["Timestamps"]).iter().zip(list(&series["Values"]))
+            .filter_map(|(at, value)| Some((DateTime::from_timestamp(at.as_f64()? as i64, 0)?, value.as_f64()?))).collect();
+        metrics::summarize(series["Label"].as_str().unwrap_or(expression).into(), None, points)
+    }).collect();
+    let mut warnings: Vec<String> = list(&reply["Messages"]).iter().filter_map(|m| Some(format!("CloudWatch: {}", m["Value"].as_str()?))).collect();
+    if reply["NextToken"].is_string() { warnings.push("CloudWatch มีข้อมูล metric มากกว่านี้ ดึงมาเฉพาะหน้าแรก".into()); }
+    Ok((found, warnings))
 }
 
 struct Collected {
@@ -54,7 +94,7 @@ async fn collect(
     }
     let (mut events, mut warnings) = (Vec::new(), Vec::new());
     for page in 1..=MAX_PAGES {
-        let mut reply = match request(net, endpoint, region, aws, body.to_string().into_bytes()).await {
+        let mut reply = match request(net, endpoint, region, &LOGS, aws, body.to_string().into_bytes()).await {
             Err(error) if page > 1 => {
                 warnings.push(format!("ดึง log จาก CloudWatch ได้แค่ {} หน้า: {error}", page - 1));
                 break;
@@ -77,19 +117,19 @@ async fn collect(
     Ok(Collected { text: lines.join("\n"), warnings })
 }
 
-async fn request(net: &Net, endpoint: &Url, region: &str, aws: &AwsCredentials, body: Vec<u8>) -> Result<Value> {
+async fn request(net: &Net, endpoint: &Url, region: &str, operation: &Operation, aws: &AwsCredentials, body: Vec<u8>) -> Result<Value> {
     let now = Utc::now();
     let host = match (endpoint.host_str().unwrap_or_default(), endpoint.port()) {
         (host, Some(port)) => format!("{host}:{port}"),
         (host, None) => host.to_string(),
     };
     let date = sigv4::amz_date(now);
-    let mut signed = vec![("content-type", "application/x-amz-json-1.1"), ("host", &host), ("x-amz-date", &date)];
+    let mut signed = vec![("content-type", operation.content_type), ("host", &host), ("x-amz-date", &date)];
     if let Some(token) = &aws.session_token {
         signed.push(("x-amz-security-token", token));
     }
-    signed.push(("x-amz-target", "Logs_20140328.FilterLogEvents"));
-    let authorization = sigv4::authorization(aws, &sigv4::Scope { region, service: "logs" }, now, &signed, &body);
+    signed.push(("x-amz-target", operation.target));
+    let authorization = sigv4::authorization(aws, &sigv4::Scope { region, service: operation.service }, now, &signed, &body);
 
     let mut headers = HeaderMap::new();
     let unsigned = [("authorization", authorization.as_str())];
@@ -100,24 +140,22 @@ async fn request(net: &Net, endpoint: &Url, region: &str, aws: &AwsCredentials, 
         headers.insert(name, value);
     }
     let reply = net.fetch(SERVICE, ReadRequest::Query { url: endpoint.clone(), headers, body }).await?;
-    judge(reply)?.json(SERVICE)
+    judge(reply, operation)?.json(SERVICE)
 }
 
 /// AWS answers HTTP 400 for most problems and names the real one in `__type`.
-fn judge(reply: Reply) -> Result<Reply> {
+fn judge(reply: Reply, operation: &Operation) -> Result<Reply> {
     if reply.status.as_u16() != 400 {
         return reply.success(SERVICE);
     }
     let body = reply.json(SERVICE)?;
     let kind = body["__type"].as_str().unwrap_or_default().rsplit('#').next().unwrap_or_default();
     Err(match kind {
-        "AccessDeniedException" => {
-            AppError::Unauthorized("AWS key นี้ไม่มีสิทธิ์ logs:FilterLogEvents กับ log group ที่เลือก".into())
-        }
+        "AccessDeniedException" | "AccessDenied" => AppError::Unauthorized(format!("AWS key นี้ไม่มีสิทธิ์ {}", operation.permission)),
         "UnrecognizedClientException" | "InvalidSignatureException" | "ExpiredTokenException" | "MissingAuthenticationTokenException" => {
             AppError::Unauthorized("AWS ไม่ยอมรับ access key, secret key หรือ session token นี้ ตรวจว่ายังไม่หมดอายุ".into())
         }
-        "ResourceNotFoundException" => AppError::NotFound("ไม่พบ log group นี้ใน region ที่เลือก".into()),
+        "ResourceNotFoundException" => AppError::NotFound(format!("ไม่พบ {} นี้ใน region ที่เลือก", operation.missing)),
         "ThrottlingException" | "LimitExceededException" => AppError::Upstream("CloudWatch จำกัดจำนวน request ลองใหม่ภายหลัง".into()),
         _ => return reply.success(SERVICE),
     })
@@ -131,14 +169,35 @@ mod tests {
     use super::*;
     use crate::net::testing::fast_net;
 
+    fn aws(session_token: Option<&str>) -> AwsCredentials {
+        AwsCredentials { access_key_id: "AKIDEXAMPLE".into(), secret_access_key: "s3cret".into(), session_token: session_token.map(Into::into) }
+    }
+
     async fn run(server: &MockServer, session_token: Option<&str>) -> Result<Collected> {
-        let aws = AwsCredentials {
-            access_key_id: "AKIDEXAMPLE".into(),
-            secret_access_key: "s3cret".into(),
-            session_token: session_token.map(Into::into),
-        };
+        let aws = aws(session_token);
         let endpoint = api_url(&server.uri(), &[""]).unwrap();
         collect(&fast_net(), &endpoint, "ap-southeast-1", "/ecs/shop", Some("ERROR"), &aws, 2).await
+    }
+
+    #[tokio::test]
+    async fn metric_data_becomes_one_summary_per_series() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST")).respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "MetricDataResults": [{ "Id": "q1", "Label": "i-0abc", "Timestamps": [1767000120.0, 1767000060.0], "Values": [91.5, 40.5], "StatusCode": "Complete" }],
+            "Messages": [{ "Code": "x", "Value": "partial" }]
+        }))).mount(&server).await;
+        let endpoint = api_url(&server.uri(), &[""]).unwrap();
+        let sql = r#"SELECT AVG(CPUUtilization) FROM "AWS/EC2" GROUP BY InstanceId"#;
+        let (found, warnings) = metric_data(&fast_net(), &endpoint, "ap-southeast-1", sql, &aws(None), 24).await.unwrap();
+        let [m] = found.as_slice() else { panic!("{found:?}") };
+        assert_eq!((m.name.as_str(), m.samples, m.avg, m.last, m.last_at.timestamp()), ("i-0abc", 2, 66.0, 91.5, 1767000120));
+        assert_eq!(warnings, ["CloudWatch: partial"]);
+        let request = &server.received_requests().await.unwrap()[0];
+        assert_eq!(request.headers["x-amz-target"], "GraniteServiceVersion20100801.GetMetricData");
+        assert!(request.headers["authorization"].to_str().unwrap().contains("/ap-southeast-1/monitoring/aws4_request"));
+        let body: Value = request.body_json().unwrap();
+        assert_eq!((body["MetricDataQueries"][0]["Expression"].as_str(), body["MetricDataQueries"][0]["Period"].as_i64()), (Some(sql), Some(1440)));
+        assert_eq!(body["EndTime"].as_i64().unwrap() - body["StartTime"].as_i64().unwrap(), 86_400);
     }
 
     #[tokio::test]
@@ -212,7 +271,7 @@ mod tests {
     async fn a_region_that_would_change_the_host_is_rejected() {
         let aws = AwsCredentials { access_key_id: "a".into(), secret_access_key: "b".into(), session_token: None };
         for region in ["", "evil.com/", "us-east-1.evil", "US"] {
-            assert!(matches!(fetch(&fast_net(), region, "g", None, &aws, 1).await, Err(AppError::Invalid(_))), "{region}");
+            assert!(matches!(fetch(&fast_net(), region, "g", None, None, &aws, 1).await, Err(AppError::Invalid(_))), "{region}");
         }
     }
 }

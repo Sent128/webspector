@@ -4,6 +4,7 @@ pub mod cloudwatch;
 pub mod datadog;
 pub mod iac;
 pub mod logs;
+mod metrics;
 pub mod osv;
 pub mod otlp;
 pub mod remote_repo;
