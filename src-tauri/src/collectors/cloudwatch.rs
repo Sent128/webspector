@@ -1,9 +1,209 @@
 //! CloudWatch Logs `FilterLogEvents`, signed with SigV4.
 
-use crate::error::Result;
-use crate::net::Net;
+mod sigv4;
+
+use chrono::Utc;
+use reqwest::header::{HeaderMap, HeaderValue};
+use serde_json::{Value, json};
+use url::Url;
+
+use crate::collectors::logs;
+use crate::error::{AppError, Result};
+use crate::net::{Net, ReadRequest, Reply, api_url};
 use crate::types::RawLogs;
+
+const SERVICE: &str = "CloudWatch";
+const MAX_PAGES: usize = 5;
 
 pub struct AwsCredentials { pub access_key_id: String, pub secret_access_key: String, pub session_token: Option<String> }
 
-pub async fn fetch(_net: &Net, _region: &str, _log_group: &str, _filter: Option<&str>, _aws: &AwsCredentials, _hours: u32) -> Result<RawLogs> { todo!("network worker") }
+pub async fn fetch(net: &Net, region: &str, log_group: &str, filter: Option<&str>, aws: &AwsCredentials, hours: u32) -> Result<RawLogs> {
+    if region.is_empty() || !region.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
+        return Err(AppError::Invalid("AWS region ไม่ถูกต้อง ตัวอย่างที่ใช้ได้: ap-southeast-1".into()));
+    }
+    let partition = if region.starts_with("cn-") { ".cn" } else { "" };
+    let endpoint = api_url(&format!("https://logs.{region}.amazonaws.com{partition}"), &[""])?;
+    let collected = collect(net, &endpoint, region, log_group, filter, aws, hours).await?;
+    let mut logs = logs::parse("cloudwatch.log", &collected.text)?;
+    logs.warnings.extend(collected.warnings);
+    Ok(logs)
+}
+
+struct Collected {
+    text: String,
+    warnings: Vec<String>,
+}
+
+async fn collect(
+    net: &Net,
+    endpoint: &Url,
+    region: &str,
+    log_group: &str,
+    filter: Option<&str>,
+    aws: &AwsCredentials,
+    hours: u32,
+) -> Result<Collected> {
+    let end = Utc::now();
+    let mut body = json!({
+        "logGroupName": log_group,
+        "startTime": (end - chrono::Duration::hours(hours.into())).timestamp_millis(),
+        "endTime": end.timestamp_millis(),
+    });
+    if let Some(filter) = filter.filter(|f| !f.is_empty()) {
+        body["filterPattern"] = filter.into();
+    }
+    let (mut events, mut warnings) = (Vec::new(), Vec::new());
+    for page in 1..=MAX_PAGES {
+        let mut reply = match request(net, endpoint, region, aws, body.to_string().into_bytes()).await {
+            Err(error) if page > 1 => {
+                warnings.push(format!("ดึง log จาก CloudWatch ได้แค่ {} หน้า: {error}", page - 1));
+                break;
+            }
+            reply => reply?,
+        };
+        if let Value::Array(found) = reply["events"].take() {
+            events.extend(found);
+        }
+        let Some(next) = reply["nextToken"].as_str() else { break };
+        if page == MAX_PAGES {
+            warnings.push(format!("CloudWatch มี log มากกว่านี้ ดึงมาเฉพาะ {MAX_PAGES} หน้าแรก ลดช่วงเวลาหรือเพิ่ม filter pattern"));
+        }
+        body["nextToken"] = next.into();
+    }
+    // Streams are interleaved. Grouping them keeps a stack trace that spans events in one piece,
+    // and the stable sort keeps the time order inside each stream.
+    events.sort_by(|a, b| a["logStreamName"].as_str().cmp(&b["logStreamName"].as_str()));
+    let lines: Vec<_> = events.iter().filter_map(|e| e["message"].as_str()).map(|m| m.trim_end_matches(['\r', '\n'])).collect();
+    Ok(Collected { text: lines.join("\n"), warnings })
+}
+
+async fn request(net: &Net, endpoint: &Url, region: &str, aws: &AwsCredentials, body: Vec<u8>) -> Result<Value> {
+    let now = Utc::now();
+    let host = match (endpoint.host_str().unwrap_or_default(), endpoint.port()) {
+        (host, Some(port)) => format!("{host}:{port}"),
+        (host, None) => host.to_string(),
+    };
+    let date = sigv4::amz_date(now);
+    let mut signed = vec![("content-type", "application/x-amz-json-1.1"), ("host", &host), ("x-amz-date", &date)];
+    if let Some(token) = &aws.session_token {
+        signed.push(("x-amz-security-token", token));
+    }
+    signed.push(("x-amz-target", "Logs_20140328.FilterLogEvents"));
+    let authorization = sigv4::authorization(aws, &sigv4::Scope { region, service: "logs" }, now, &signed, &body);
+
+    let mut headers = HeaderMap::new();
+    let unsigned = [("authorization", authorization.as_str())];
+    for (name, value) in signed.into_iter().filter(|(name, _)| *name != "host").chain(unsigned) {
+        let mut value = HeaderValue::from_str(value)
+            .map_err(|_| AppError::Invalid("AWS credentials มีอักขระที่ส่งใน HTTP header ไม่ได้".into()))?;
+        value.set_sensitive(matches!(name, "authorization" | "x-amz-security-token"));
+        headers.insert(name, value);
+    }
+    let reply = net.fetch(SERVICE, ReadRequest::Query { url: endpoint.clone(), headers, body }).await?;
+    judge(reply)?.json(SERVICE)
+}
+
+/// AWS answers HTTP 400 for most problems and names the real one in `__type`.
+fn judge(reply: Reply) -> Result<Reply> {
+    if reply.status.as_u16() != 400 {
+        return reply.success(SERVICE);
+    }
+    let body = reply.json(SERVICE)?;
+    let kind = body["__type"].as_str().unwrap_or_default().rsplit('#').next().unwrap_or_default();
+    Err(match kind {
+        "AccessDeniedException" => {
+            AppError::Unauthorized("AWS key นี้ไม่มีสิทธิ์ logs:FilterLogEvents กับ log group ที่เลือก".into())
+        }
+        "UnrecognizedClientException" | "InvalidSignatureException" | "ExpiredTokenException" | "MissingAuthenticationTokenException" => {
+            AppError::Unauthorized("AWS ไม่ยอมรับ access key, secret key หรือ session token นี้ ตรวจว่ายังไม่หมดอายุ".into())
+        }
+        "ResourceNotFoundException" => AppError::NotFound("ไม่พบ log group นี้ใน region ที่เลือก".into()),
+        "ThrottlingException" | "LimitExceededException" => AppError::Upstream("CloudWatch จำกัดจำนวน request ลองใหม่ภายหลัง".into()),
+        _ => return reply.success(SERVICE),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+    use super::*;
+    use crate::net::testing::fast_net;
+
+    async fn run(server: &MockServer, session_token: Option<&str>) -> Result<Collected> {
+        let aws = AwsCredentials {
+            access_key_id: "AKIDEXAMPLE".into(),
+            secret_access_key: "s3cret".into(),
+            session_token: session_token.map(Into::into),
+        };
+        let endpoint = api_url(&server.uri(), &[""]).unwrap();
+        collect(&fast_net(), &endpoint, "ap-southeast-1", "/ecs/shop", Some("ERROR"), &aws, 2).await
+    }
+
+    #[tokio::test]
+    async fn signs_every_page_and_keeps_each_stream_together() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(|request: &Request| {
+                let body: Value = request.body_json().unwrap();
+                ResponseTemplate::new(200).set_body_json(match body["nextToken"].as_str() {
+                    None => json!({ "nextToken": "p2", "events": [
+                        { "logStreamName": "a", "message": "ERROR boom\n" },
+                        { "logStreamName": "b", "message": "WARN slow" },
+                    ] }),
+                    Some(_) => json!({ "events": [{ "logStreamName": "a", "message": "    at pay (/app/pay.js:3:1)" }] }),
+                })
+            })
+            .mount(&server)
+            .await;
+        let collected = run(&server, Some("session")).await.unwrap();
+        assert_eq!(collected.text, "ERROR boom\n    at pay (/app/pay.js:3:1)\nWARN slow");
+        assert!(collected.warnings.is_empty());
+
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 2);
+        for request in &requests {
+            assert_eq!(request.url.path(), "/");
+            assert_eq!(request.headers["x-amz-target"], "Logs_20140328.FilterLogEvents");
+            assert_eq!(request.headers["content-type"], "application/x-amz-json-1.1");
+            assert_eq!(request.headers["x-amz-security-token"], "session");
+            let authorization = request.headers["authorization"].to_str().unwrap();
+            assert!(authorization.contains("/ap-southeast-1/logs/aws4_request, SignedHeaders=content-type;host;x-amz-date;x-amz-security-token;x-amz-target, "));
+            assert!(!authorization.contains("s3cret"));
+        }
+        let first: Value = requests[0].body_json().unwrap();
+        assert_eq!((&first["logGroupName"], &first["filterPattern"]), (&json!("/ecs/shop"), &json!("ERROR")));
+        assert_eq!(first["endTime"].as_i64().unwrap() - first["startTime"].as_i64().unwrap(), 2 * 3_600_000);
+        assert_eq!(requests[1].body_json::<Value>().unwrap()["nextToken"], "p2");
+    }
+
+    #[tokio::test]
+    async fn stops_after_five_pages_and_says_so() {
+        let server = MockServer::start().await;
+        let page = json!({ "nextToken": "more", "events": [{ "logStreamName": "a", "message": "ERROR x" }] });
+        Mock::given(method("POST")).respond_with(ResponseTemplate::new(200).set_body_json(page)).mount(&server).await;
+        let collected = run(&server, None).await.unwrap();
+        assert_eq!((collected.text.lines().count(), collected.warnings.len()), (5, 1));
+        assert_eq!(server.received_requests().await.unwrap().len(), 5);
+    }
+
+    #[tokio::test]
+    async fn aws_error_types_become_the_matching_error() {
+        for (kind, expected) in [("AccessDeniedException", "unauthorized"), ("ResourceNotFoundException", "notFound"), ("Other", "upstream")] {
+            let server = MockServer::start().await;
+            let body = json!({ "__type": format!("com.amazonaws.logs#{kind}"), "message": "x" });
+            Mock::given(method("POST")).respond_with(ResponseTemplate::new(400).set_body_json(body)).mount(&server).await;
+            let error = run(&server, None).await.err().unwrap();
+            assert_eq!(serde_json::to_value(error).unwrap()["kind"], expected, "{kind}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_region_that_would_change_the_host_is_rejected() {
+        let aws = AwsCredentials { access_key_id: "a".into(), secret_access_key: "b".into(), session_token: None };
+        for region in ["", "evil.com/", "us-east-1.evil", "US"] {
+            assert!(matches!(fetch(&fast_net(), region, "g", None, &aws, 1).await, Err(AppError::Invalid(_))), "{region}");
+        }
+    }
+}
