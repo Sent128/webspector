@@ -1,0 +1,64 @@
+[package]
+name = "webspector"
+version = "0.1.0"
+edition = "2024"
+description = "AI Production Diagnostic Desktop App (read-only, privacy-first)"
+
+[lib]
+name = "webspector_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+schemars = "1"
+ts-rs = { version = "12", features = ["chrono-impl"] }
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "gzip", "stream", "charset", "http2", "query", "form"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+rustls-platform-verifier = "0.7"
+x509-parser = "0.18"
+url = { version = "2", features = ["serde"] }
+regex = "1"
+chrono = { version = "0.4", features = ["serde"] }
+sha2 = "0.11"
+hmac = "0.13"
+getrandom = "0.4"
+hex = "0.4"
+base64 = "0.23"
+rusqlite = { version = "0.44", features = ["bundled"] }
+sqlite-vec = "0.1"
+keyring = "4"
+git2 = { version = "0.22", default-features = false, features = ["vendored-libgit2"] }
+ignore = "0.4"
+similar = "3"
+hcl-rs = "0.20"
+serde_yaml_ng = "0.10"
+toml = "1"
+tar = "0.4"
+flate2 = "1"
+anthropic = { version = "0.5", default-features = false, features = ["rustls"] }
+futures-util = "0.3"
+
+[dev-dependencies]
+wiremock = "0.6"
+tempfile = "3"
+tauri = { version = "2", features = ["test"] }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 4
