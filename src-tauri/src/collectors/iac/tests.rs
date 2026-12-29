@@ -116,7 +116,7 @@ fn infra_fixture() {
     );
 
     let warned: Vec<String> = a.warnings.iter().map(|w| w.to_string().split(':').next().unwrap().to_owned()).collect();
-    assert_eq!(warned, ["k8s/broken.yaml", "charts/web/templates", "terraform/broken.tf", "services/api/yarn.lock"]);
+    assert_eq!(warned, ["k8s/broken.yaml", "charts/web/templates", "terraform/broken.tf"]);
     let pinned: Vec<_> = a.dependencies.iter().map(|d| (d.name.as_str(), d.version.as_str(), d.ecosystem)).collect();
     assert_eq!(pinned, [("flask-login", "0.6.3", Ecosystem::PyPi), ("urllib3", "1.26.5", Ecosystem::PyPi)]);
 }
@@ -385,6 +385,32 @@ fn lockfiles_give_exact_versions() {
         "package-lock.json @s/b 2.0.0", "package-lock.json a 1.0.0", "package-lock.json real-c 3.0.0",
     ]);
     assert_eq!(a.warnings.len(), 1);
+}
+
+#[test]
+fn yarn_pnpm_and_python_lockfiles_give_exact_versions() {
+    let a = analyze_files(&[
+        // yarn v1 and Berry in one file, plus the metadata block that is not a package.
+        ("yarn.lock", "# yarn lockfile v1\n\nlodash@^4.17.0, lodash@~4.17.20:\n  version \"4.17.21\"\n\n\"@babel/core@npm:^7.0.0\":\n  version: 7.24.0\n\n__metadata:\n  version: 8\n"),
+        // pnpm 9 (name@version, with a peer context), pnpm 6 (/name@version), pnpm 5 (/name/version).
+        ("web/pnpm-lock.yaml", "lockfileVersion: '9.0'\npackages:\n  react@18.3.1:\n    resolution: {integrity: sha}\n  '@scope/ui@2.1.0':\n    resolution: {integrity: sha}\nsnapshots:\n  react@18.3.1(typescript@5.4.0):\n    dependencies: {}\n  /legacy@1.2.3:\n    dev: false\n  /old/0.9.0:\n    dev: false\n"),
+        // uv.lock: a registry release is kept, the editable project itself is skipped.
+        ("svc/uv.lock", "version = 1\n[[package]]\nname = \"Requests\"\nversion = \"2.31.0\"\nsource = { registry = \"https://pypi.org/simple\" }\n[[package]]\nname = \"my-app\"\nversion = \"0.1.0\"\nsource = { editable = \".\" }\n"),
+        // poetry.lock: a registry release is kept, a directory dependency is skipped.
+        ("old/poetry.lock", "[[package]]\nname = \"certifi\"\nversion = \"2024.2.2\"\n[[package]]\nname = \"local-lib\"\nversion = \"0.1.0\"\n[package.source]\ntype = \"directory\"\nurl = \"../local-lib\"\n"),
+    ]);
+    let found: Vec<_> = a.dependencies.iter().map(|d| format!("{} {} {} {:?}", d.manifest, d.name, d.version, d.ecosystem)).collect();
+    assert_eq!(found, [
+        "old/poetry.lock certifi 2024.2.2 PyPi",
+        "svc/uv.lock requests 2.31.0 PyPi",
+        "web/pnpm-lock.yaml @scope/ui 2.1.0 Npm",
+        "web/pnpm-lock.yaml legacy 1.2.3 Npm",
+        "web/pnpm-lock.yaml old 0.9.0 Npm",
+        "web/pnpm-lock.yaml react 18.3.1 Npm",
+        "yarn.lock @babel/core 7.24.0 Npm",
+        "yarn.lock lodash 4.17.21 Npm",
+    ]);
+    assert!(a.warnings.is_empty(), "{:?}", a.warnings);
 }
 
 #[test]

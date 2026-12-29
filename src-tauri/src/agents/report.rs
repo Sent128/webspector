@@ -62,6 +62,7 @@ impl Markdown {
             AgentReport::Architecture(_) => tr!("Webspector report: system architecture"),
             AgentReport::BugTriage(_) => tr!("Webspector report: root causes"),
             AgentReport::Security(_) => tr!("Webspector report: security"),
+            AgentReport::CodeReview(_) => tr!("Webspector report: code review"),
         });
         self.heading(1, &title);
         self.item(tr!("Date: {date}", date = d.created_at.format("%Y-%m-%d %H:%M UTC")));
@@ -75,7 +76,8 @@ impl Markdown {
 
         let (AgentReport::Architecture(crate::types::ArchitectureReport { summary, .. })
             | AgentReport::BugTriage(crate::types::BugReport { summary, .. })
-            | AgentReport::Security(crate::types::SecurityReport { summary, .. })) = &d.output;
+            | AgentReport::Security(crate::types::SecurityReport { summary, .. })
+            | AgentReport::CodeReview(crate::types::CodeReviewReport { summary, .. })) = &d.output;
         self.section(tr!("Summary"));
         self.paragraph(summary);
 
@@ -113,6 +115,19 @@ impl Markdown {
                     self.paragraph(&i.explanation);
                     for e in &i.evidence { self.item(tr!("Evidence: {text}", text = e)); }
                     self.item(tr!("Fix: {text}", text = i.remediation));
+                    self.unconfirmed(checks.next());
+                    self.end_list();
+                }
+            }
+            AgentReport::CodeReview(r) => {
+                self.section(tr!("Issues"));
+                if r.issues.is_empty() { self.nothing_found(); }
+                for i in &r.issues {
+                    self.heading(3, &format!("[{}] {}", severity(i.severity), i.title));
+                    self.paragraph(&i.explanation);
+                    for l in &i.locations { let _ = writeln!(self.out, "- `{}:{}` {}", l.file, l.line, l.why); }
+                    for e in &i.evidence { self.item(tr!("Evidence: {text}", text = e)); }
+                    self.item(tr!("Recommendation: {text}", text = i.recommendation));
                     self.unconfirmed(checks.next());
                     self.end_list();
                 }

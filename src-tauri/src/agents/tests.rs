@@ -54,6 +54,34 @@ fn inferred_edges_join_known_components_only() {
     assert_eq!(merged.nodes.len(), 3);
 }
 
+#[test]
+fn a_code_review_sorts_issues_localizes_places_and_checks_evidence() {
+    let text = r#"{"summary":"s","issues":[
+        {"severity":"low","title":"a","explanation":"e","evidence":["const total = order.items"],"locations":[{"file":"/app/src/pay.js","line":2,"why":"here"}],"recommendation":"r"},
+        {"severity":"high","title":"b","explanation":"e","evidence":["not in the file"],"locations":[],"recommendation":"r"}
+    ],"edits":[{"file":"/app/src/pay.js","search":"const total = order.items","replace":"const total = order.items ?? []","rationale":"guard"}]}"#;
+    let mut report = parse_report(AgentKind::CodeReview, text).unwrap();
+    let AgentReport::CodeReview(r) = &report else { panic!("code review") };
+    assert_eq!(r.issues.iter().map(|i| i.severity).collect::<Vec<_>>(), [Severity::High, Severity::Low], "worst first");
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("pay.js"), "x();\nconst total = order.items\n").unwrap();
+    localize(&mut report, dir.path());
+    let AgentReport::CodeReview(r) = &report else { panic!() };
+    // The container path and the edit path both point at the one workspace file.
+    assert_eq!(r.issues[1].locations[0].file, "pay.js");
+    assert_eq!(r.edits[0].file, "pay.js");
+
+    let sent = "const total = order.items\n";
+    let checks = check::run(&report, sent, Some(dir.path()), None);
+    // The low issue's quote and place exist; the high issue quotes text that was never sent.
+    assert_eq!(checks[0].problems.len(), 1, "high issue has an invented quote");
+    assert!(checks[1].problems.is_empty(), "low issue is fully supported: {:?}", checks[1].problems);
+
+    let patches = patch::build(dir.path(), edits(&report), &sanitizer());
+    assert_eq!(patches.iter().map(|p| p.status).collect::<Vec<_>>(), [PatchStatus::Applies]);
+}
+
 fn edit(file: &str, search: &str, replace: &str) -> ProposedEdit {
     ProposedEdit { file: file.into(), search: search.into(), replace: replace.into(), rationale: "why".into() }
 }

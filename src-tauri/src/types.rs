@@ -54,7 +54,7 @@ wire_enum! {
         /// The provider may keep it as its public policy says.
         Accept
     }
-    pub enum AgentKind { Architecture, BugTriage, Security }
+    pub enum AgentKind { Architecture, BugTriage, Security, CodeReview }
     pub enum Confidence { High, Medium, Low }
     pub enum Language { English, Thai }
     pub enum TokenVerdict { ReadOnly, HasWrite, Unknown, Invalid }
@@ -407,6 +407,21 @@ ai_output! {
         pub issues: Vec<SecurityIssue>,
         pub edits: Vec<ProposedEdit>,
     }
+    pub struct CodeIssue {
+        pub severity: Severity,
+        pub title: String,
+        pub explanation: String,
+        /// Lines copied exactly from the source that was sent.
+        pub evidence: Vec<String>,
+        pub locations: Vec<CodeRef>,
+        pub recommendation: String,
+    }
+    pub struct CodeReviewReport {
+        pub summary: String,
+        /// Most severe first.
+        pub issues: Vec<CodeIssue>,
+        pub edits: Vec<ProposedEdit>,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -416,6 +431,7 @@ pub enum AgentReport {
     Architecture(ArchitectureReport),
     BugTriage(BugReport),
     Security(SecurityReport),
+    CodeReview(CodeReviewReport),
 }
 
 wire! {

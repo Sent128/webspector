@@ -9,6 +9,7 @@ import { ipc } from "../lib/ipc";
 import { agentLabel, confidenceLabel, patchStatusLabel, providerLabel } from "../lib/labels";
 import type { AgentReport } from "../types/generated/AgentReport";
 import type { ClaimCheck } from "../types/generated/ClaimCheck";
+import type { CodeIssue } from "../types/generated/CodeIssue";
 import type { Concern } from "../types/generated/Concern";
 import type { Confidence } from "../types/generated/Confidence";
 import type { Diagnosis } from "../types/generated/Diagnosis";
@@ -181,7 +182,42 @@ function Findings({ output, checks }: { output: AgentReport; checks: ClaimCheck[
           {output.report.issues.length === 0 ? <Empty title={t("AI found no risks in this data")} /> : output.report.issues.map((issue, i) => <Issue key={i} issue={issue} check={checks[i]} />)}
         </Section>
       );
+    case "codeReview":
+      return (
+        <Section title={t("Issues")} meta={tn(output.report.issues.length, "{count} issue, worst first", "{count} issues, worst first")}>
+          {output.report.issues.length === 0 ? (
+            <Empty title={t("AI found no issues in this code")}>{t("Try a workspace whose code matches production, or add a note about what to look at")}</Empty>
+          ) : (
+            output.report.issues.map((issue, i) => <CodeIssueRow key={i} issue={issue} check={checks[i]} />)
+          )}
+        </Section>
+      );
   }
+}
+
+function CodeIssueRow({ issue, check }: { issue: CodeIssue; check: ClaimCheck | undefined }) {
+  return (
+    <Row severity={issue.severity} title={issue.title}>
+      <Prose>{issue.explanation}</Prose>
+      <Unconfirmed check={check} />
+      {issue.locations.length > 0 && (
+        <Labelled label={t("Where in the code")}>
+          <ul className="space-y-1 text-sm">
+            {issue.locations.map((l, i) => (
+              <li key={i}>
+                <span className="mono font-semibold wrap-anywhere">
+                  {l.file}:{l.line}
+                </span>{" "}
+                {l.why}
+              </li>
+            ))}
+          </ul>
+        </Labelled>
+      )}
+      <Quotes quotes={issue.evidence} />
+      <Advice>{issue.recommendation}</Advice>
+    </Row>
+  );
 }
 
 const Prose = ({ children }: { children: string }) => (

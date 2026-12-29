@@ -120,6 +120,8 @@ export function missingInput(draft: Draft): Message | null {
       return draft.workspaceId === null && draft.logs.length === 0 ? msg("Choose a workspace, or logs that have traces") : null;
     case "security":
       return draft.workspaceId === null && draft.scanId === null ? msg("Choose a web scan or a workspace") : null;
+    case "codeReview":
+      return draft.workspaceId === null ? msg("Choose a workspace") : null;
   }
 }
 

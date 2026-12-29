@@ -20,6 +20,8 @@ pub struct Evidence {
     pub folders: String,
     pub vulnerabilities: Vec<Finding>,
     pub config_files: Vec<(String, String)>,
+    /// Whole source files for a code review, most recently changed first.
+    pub source_files: Vec<(String, String)>,
     pub windows: Vec<SourceWindow>,
     pub commits: Vec<(CommitInfo, String)>,
     pub related: Vec<Chunk>,
@@ -60,6 +62,11 @@ impl Evidence {
                 for (path, text) in &self.config_files { add(format!("file {path}"), text.clone()); }
                 // Last, so a small budget drops it first.
                 if let Some(a) = &self.analysis { add("dependency versions".into(), dependencies(&a.dependencies)); }
+            }
+            AgentKind::CodeReview => {
+                add("folder structure".into(), self.folders.clone());
+                add("recent commits".into(), self.commits.iter().map(commit).collect());
+                for (path, text) in &self.source_files { add(format!("source file {path}"), text.clone()); }
             }
         }
         out

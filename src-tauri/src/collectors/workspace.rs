@@ -130,6 +130,28 @@ pub(crate) fn files(root: &Path) -> Vec<String> {
     files
 }
 
+/// Source-code files for a review: the ones in `first` (such as recently changed files) before
+/// the rest of the workspace's code, deduplicated and capped at `limit`.
+pub fn code_files(root: &Path, first: &[String], limit: usize) -> Vec<String> {
+    let all = files(root);
+    let is_code: std::collections::HashSet<&String> = all.iter().filter(|f| is_code_name(f)).collect();
+    let mut chosen = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for file in first.iter().chain(all.iter()) {
+        if chosen.len() == limit { break; }
+        if is_code.contains(file) && seen.insert(file) { chosen.push(file.clone()); }
+    }
+    chosen
+}
+
+fn is_code_name(path: &str) -> bool {
+    const EXTENSIONS: &[&str] = &[
+        "rs", "ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "pyi", "go", "java", "kt", "kts", "scala", "rb", "php", "c", "h",
+        "cc", "cpp", "hpp", "cxx", "cs", "swift", "m", "mm", "ex", "exs", "erl", "clj", "cljs", "dart", "vue", "svelte", "sql", "sh", "bash", "lua",
+    ];
+    path.rsplit_once('.').is_some_and(|(_, ext)| EXTENSIONS.iter().any(|e| e.eq_ignore_ascii_case(ext)))
+}
+
 /// Folders down to three levels with how many files each holds, for the model to see the layout.
 pub fn folder_tree(root: &Path) -> String {
     const DEPTH: usize = 3;

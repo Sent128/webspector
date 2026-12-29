@@ -23,7 +23,7 @@ use rules::Findings;
 const MAX_LOCKFILE: u64 = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Kind { Dockerfile, Compose, Kubernetes, Terraform, Nginx, PackageJson, CargoToml, Requirements, NpmLock, CargoLock, OtherLock }
+enum Kind { Dockerfile, Compose, Kubernetes, Terraform, Nginx, PackageJson, CargoToml, Requirements, NpmLock, CargoLock, YarnLock, PnpmLock, PythonLock, OtherLock }
 
 /// A recognized file and its text.
 struct Source { path: String, kind: Kind, text: String }
@@ -50,7 +50,7 @@ pub fn analyze(root: &Path) -> Result<WorkspaceAnalysis> {
     let mut sources = Vec::new();
     for path in workspace::files(root) {
         let Some(kind) = classify(root, &path) else { continue };
-        let max = if matches!(kind, Kind::NpmLock | Kind::CargoLock) { MAX_LOCKFILE } else { 1 << 20 };
+        let max = if matches!(kind, Kind::NpmLock | Kind::CargoLock | Kind::YarnLock | Kind::PnpmLock | Kind::PythonLock) { MAX_LOCKFILE } else { 1 << 20 };
         match workspace::read_up_to(root, &path, max) {
             Ok(text) => sources.push(Source { path, kind, text }),
             Err(e) => report.warnings.push(e.into_message()),
@@ -81,6 +81,13 @@ pub(crate) fn config_files(root: &Path, files: &[String]) -> Vec<String> {
     files.iter().filter(|f| classify(root, f).is_some_and(|k| k != Kind::OtherLock)).cloned().collect()
 }
 
+/// Lockfiles whose exact versions are already pulled out, so the text itself need not go to the
+/// model. They are large and add nothing a dependency list does not already carry.
+pub(crate) fn is_lockfile(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    matches!(name.as_str(), "package-lock.json" | "npm-shrinkwrap.json" | "cargo.lock" | "yarn.lock" | "pnpm-lock.yaml" | "poetry.lock" | "uv.lock")
+}
+
 fn classify(root: &Path, path: &str) -> Option<Kind> {
     let name = path.rsplit('/').next().unwrap_or(path);
     let lower = name.to_ascii_lowercase();
@@ -91,7 +98,10 @@ fn classify(root: &Path, path: &str) -> Option<Kind> {
         "cargo.toml" => Kind::CargoToml,
         "package-lock.json" | "npm-shrinkwrap.json" => Kind::NpmLock,
         "cargo.lock" => Kind::CargoLock,
-        "yarn.lock" | "pnpm-lock.yaml" | "bun.lock" | "poetry.lock" | "uv.lock" | "pipfile.lock" => Kind::OtherLock,
+        "yarn.lock" => Kind::YarnLock,
+        "pnpm-lock.yaml" => Kind::PnpmLock,
+        "poetry.lock" | "uv.lock" => Kind::PythonLock,
+        "bun.lock" | "pipfile.lock" => Kind::OtherLock,
         n if n.ends_with(".dockerignore") => return None,
         n if n == "dockerfile" || n == "containerfile" || n.starts_with("dockerfile.") || n.ends_with(".dockerfile") => Kind::Dockerfile,
         n if yaml && ["docker-compose", "compose"].iter().any(|p| n.strip_prefix(p).is_some_and(|r| r.starts_with(['.', '-', '_']))) => Kind::Compose,

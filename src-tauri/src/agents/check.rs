@@ -21,6 +21,12 @@ pub fn run(report: &AgentReport, sent: &str, root: Option<&Path>, graph: Option<
             problems
         }).collect(),
         AgentReport::Security(r) => r.issues.iter().map(|i| sent.missing_quotes(&i.evidence)).collect(),
+        AgentReport::CodeReview(r) => r.issues.iter().map(|i| {
+            let mut problems = sent.missing_quotes(&i.evidence);
+            problems.extend(i.locations.iter().filter(|l| !sent.has_place(l, root))
+                .map(|l| tr!("This place is neither in the workspace nor in the data that was sent: {place}", place = format!("{}:{}", l.file, l.line))));
+            problems
+        }).collect(),
         AgentReport::Architecture(r) => r.bottlenecks.iter().chain(&r.single_points_of_failure).map(|c| {
             let mut problems = sent.missing_quotes(&c.evidence);
             problems.extend(unknown_components(c, graph));

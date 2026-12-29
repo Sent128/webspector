@@ -28,12 +28,17 @@ export const severityLabel: Record<Severity, string> = {
   info: "Info",
 };
 
-export const AGENTS: AgentKind[] = ["bugTriage", "architecture", "security"];
+export const AGENTS: AgentKind[] = ["bugTriage", "codeReview", "architecture", "security"];
 export const agentLabel: Record<AgentKind, { name: Message; does: Message; needs: Message }> = {
   bugTriage: {
     name: msg("Find root causes"),
     does: msg("Matches stack traces to code and recent commits, explains the root cause and suggests a patch"),
     needs: msg("Needs logs. With a workspace it can point to the line of code"),
+  },
+  codeReview: {
+    name: msg("Review the code"),
+    does: msg("Reads the source and reports likely bugs, risky patterns and unhandled errors, worst first"),
+    needs: msg("Needs a workspace. It reads the recently changed files first"),
   },
   architecture: {
     name: msg("Review the architecture"),

@@ -89,9 +89,9 @@ function Compose({ draft, error }: { draft: Draft; error: ReactNode }) {
     >
       <fieldset>
         <legend className="pb-2 text-lg font-semibold">{t("What do you want to know?")}</legend>
-        <div className="grid grid-cols-3 border border-line bg-panel max-[1100px]:grid-cols-1">
+        <div className="grid grid-cols-2 gap-px border border-line bg-line max-[1100px]:grid-cols-1">
           {AGENTS.map((agent) => (
-            <label key={agent} className="flex gap-3 border-line p-4 not-last:border-r has-checked:bg-accent-soft max-[1100px]:not-last:border-r-0 max-[1100px]:not-last:border-b">
+            <label key={agent} className="flex gap-3 bg-panel p-4 has-checked:bg-accent-soft">
               <input type="radio" name="agent" className="mt-[3px]" checked={draft.agent === agent} onChange={() => edit({ agent })} />
               <span>
                 <span className="block font-semibold">{t(agentLabel[agent].name)}</span>

@@ -22,6 +22,8 @@ Your job here is architecture. You get a component graph read from config files 
 Your job here is root cause analysis. You get grouped production errors, the source code their stack frames point to, recent commits that touched those files, and related code. Trace each error from where it surfaces back to where the wrong value or state first appears, and report that as the root cause, not the line that threw. Name a suspect commit only if its diff shows the change that introduced the fault. Put the most likely cause first.",
         AgentKind::Security => "\
 Your job here is defensive security review. You get passive scan results, infrastructure config and known dependency vulnerabilities. Rank by real risk to this system: how exposed it is, what an attacker gains, and what already mitigates it. Merge findings that share one fix. Explain how to fix each issue. Do not write exploit code or attack steps.",
+        AgentKind::CodeReview => "\
+Your job here is to review source code and find defects before they reach production. You get the folder layout, recent commits, and the source of files, with the recently changed ones first. Look for bugs that cause wrong results or crashes, unhandled errors, race conditions, resource leaks, missing input validation, and insecure handling of untrusted data. A recent commit is a common place for a new fault, so weigh the diffs. Put the most serious issue first, and point to the exact file and line. Only report what the code you were given shows. Say what further code you would need to see rather than guessing about code you were not given.",
     };
     let language = match language {
         Language::Thai => "Write all prose in Thai. Keep technical terms, identifiers and code in English.",
@@ -36,5 +38,6 @@ pub fn task(agent: AgentKind) -> &'static str {
         AgentKind::Architecture => "Describe this architecture and its weak points.",
         AgentKind::BugTriage => "Find the root cause of these errors and propose a fix.",
         AgentKind::Security => "Assess the security posture of this system and rank what to fix.",
+        AgentKind::CodeReview => "Review this code and report the most serious defects, worst first.",
     }
 }

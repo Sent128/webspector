@@ -18,7 +18,7 @@ use crate::context::frames;
 use crate::error::{AppError, Result};
 use crate::i18n::Message;
 use crate::sanitizer::{Sanitized, Sanitizer, Tally};
-use crate::types::{AgentKind, AgentReport, ArchGraph, ArchitectureReport, BugReport, EdgeOrigin, Language, ProposedEdit, SecurityReport};
+use crate::types::{AgentKind, AgentReport, ArchGraph, ArchitectureReport, BugReport, CodeReviewReport, EdgeOrigin, Language, ProposedEdit, SecurityReport};
 use evidence::Section;
 
 pub struct Prompt {
@@ -34,6 +34,7 @@ pub fn schema(agent: AgentKind) -> Value {
         AgentKind::Architecture => strict_schema::<ArchitectureReport>(),
         AgentKind::BugTriage => strict_schema::<BugReport>(),
         AgentKind::Security => strict_schema::<SecurityReport>(),
+        AgentKind::CodeReview => strict_schema::<CodeReviewReport>(),
     }
 }
 
@@ -132,19 +133,29 @@ pub fn parse_report(agent: AgentKind, text: &str) -> Result<AgentReport> {
             report.issues.sort_by_key(|i| i.severity);
             AgentReport::Security(report)
         }
+        AgentKind::CodeReview => {
+            let mut report: CodeReviewReport = read(text)?;
+            report.issues.sort_by_key(|i| i.severity);
+            AgentReport::CodeReview(report)
+        }
     })
 }
 
 /// Models often name a file by its path in the stack trace. Point those at the workspace file.
 pub fn localize(report: &mut AgentReport, root: &Path) {
-    let (edits, causes) = match report {
+    let paths: Box<dyn Iterator<Item = &mut String>> = match report {
         AgentReport::Architecture(_) => return,
-        AgentReport::BugTriage(r) => (&mut r.edits, r.root_causes.as_mut_slice()),
-        AgentReport::Security(r) => (&mut r.edits, &mut [][..]),
+        AgentReport::BugTriage(r) => Box::new(edit_paths(&mut r.edits).chain(r.root_causes.iter_mut().flat_map(|c| c.locations.iter_mut()).map(|l| &mut l.file))),
+        AgentReport::Security(r) => Box::new(edit_paths(&mut r.edits)),
+        AgentReport::CodeReview(r) => Box::new(edit_paths(&mut r.edits).chain(r.issues.iter_mut().flat_map(|c| c.locations.iter_mut()).map(|l| &mut l.file))),
     };
-    // An edit without `search` creates a file, so its path is not expected to exist.
-    let edited = edits.iter_mut().filter(|e| !e.search.is_empty()).map(|e| &mut e.file);
-    frames::localize(root, edited.chain(causes.iter_mut().flat_map(|c| &mut c.locations).map(|l| &mut l.file)));
+    frames::localize(root, paths);
+}
+
+/// The paths of edits that change an existing file. An edit without `search` creates a file, so
+/// its path is not expected to exist yet.
+fn edit_paths(edits: &mut [ProposedEdit]) -> impl Iterator<Item = &mut String> {
+    edits.iter_mut().filter(|e| !e.search.is_empty()).map(|e| &mut e.file)
 }
 
 pub fn edits(report: &AgentReport) -> &[ProposedEdit] {
@@ -152,6 +163,7 @@ pub fn edits(report: &AgentReport) -> &[ProposedEdit] {
         AgentReport::Architecture(_) => &[],
         AgentReport::BugTriage(r) => &r.edits,
         AgentReport::Security(r) => &r.edits,
+        AgentReport::CodeReview(r) => &r.edits,
     }
 }
 

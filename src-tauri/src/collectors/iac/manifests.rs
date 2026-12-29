@@ -43,6 +43,12 @@ pub fn read(sources: &[Source], project: &str, report: &mut Report) -> BTreeMap<
                 if let Some(t) = report.parsed(&source.path, source.text.parse::<toml::Table>()) { cargo_lock(&t, source, report); }
                 continue;
             }
+            Kind::YarnLock => { yarn_lock(source, report); continue; }
+            Kind::PnpmLock => { pnpm_lock(source, report); continue; }
+            Kind::PythonLock => {
+                if let Some(t) = report.parsed(&source.path, source.text.parse::<toml::Table>()) { python_lock(&t, source, report); }
+                continue;
+            }
             Kind::OtherLock => {
                 report.warnings.push(tr!("{path}: this lockfile type is not supported, so dependency versions were not checked", path = source.path));
                 continue;
@@ -131,6 +137,83 @@ fn cargo_lock(t: &toml::Table, source: &Source, report: &mut Report) {
             add(report, source, Ecosystem::Cargo, name, version);
         }
     }
+}
+
+/// yarn.lock, both the classic v1 format and Berry (v2+). A block starts with one or more
+/// unindented specs ending in `:`, and holds an indented `version` line.
+fn yarn_lock(source: &Source, report: &mut Report) {
+    let mut found = std::collections::BTreeSet::new();
+    let mut name: Option<String> = None;
+    for line in source.text.lines() {
+        if line.trim().is_empty() || line.trim_start().starts_with('#') { continue; }
+        if !line.starts_with([' ', '\t']) {
+            // The first spec of the key names the package: `lodash@^4`, `"@babel/core@npm:^7"`.
+            name = line.trim_end().trim_end_matches(':').split(',').next().and_then(yarn_name);
+        } else if let Some(name) = &name {
+            // `version "1.2.3"` (v1) or `version: 1.2.3` (Berry).
+            if let Some(rest) = line.trim().strip_prefix("version") {
+                let version = rest.trim_start_matches([':', ' ']).trim().trim_matches('"');
+                if version.starts_with(|c: char| c.is_ascii_digit()) { found.insert((name.clone(), version.to_owned())); }
+            }
+        }
+    }
+    for (name, version) in found { add(report, source, Ecosystem::Npm, &name, &version); }
+}
+
+/// The package name in a yarn spec, or `None` when the line is not a package (`__metadata`).
+fn yarn_name(spec: &str) -> Option<String> {
+    let spec = spec.trim().trim_matches('"');
+    // Skip the scope's own `@`, then the `@` before the version range decides the name.
+    let at = if let Some(rest) = spec.strip_prefix('@') { rest.find('@').map(|i| i + 1) } else { spec.find('@') }?;
+    (at > 0).then(|| spec[..at].to_owned())
+}
+
+/// pnpm-lock.yaml. The dependency keys live under `packages:` and `snapshots:`, one indent in.
+fn pnpm_lock(source: &Source, report: &mut Report) {
+    let mut found = std::collections::BTreeSet::new();
+    let mut in_section = false;
+    for line in source.text.lines() {
+        if !line.starts_with([' ', '\t']) {
+            in_section = matches!(line.trim_end(), "packages:" | "snapshots:");
+            continue;
+        }
+        if !in_section { continue; }
+        let Some(key) = line.strip_prefix("  ").filter(|rest| !rest.starts_with(' ')) else { continue };
+        let Some((name, version)) = key.trim_end().strip_suffix(':').and_then(|k| pnpm_entry(k.trim_matches('\''))) else { continue };
+        found.insert((name, version));
+    }
+    for (name, version) in found { add(report, source, Ecosystem::Npm, &name, &version); }
+}
+
+/// Splits a pnpm key such as `/lodash@4.17.21`, `@babel/core@7.0.0(react@18)` or the old
+/// `/lodash/4.17.21` into name and version, and rejects anything that is not a package key.
+fn pnpm_entry(key: &str) -> Option<(String, String)> {
+    let key = key.strip_prefix('/').unwrap_or(key);
+    // The peer-dependency context does not belong to this package: `(react@18)`, or `_react@18`.
+    let core = key.split('(').next().unwrap_or(key);
+    // pnpm 6+ joins the version with `@`, pnpm 5 with `/`.
+    let at = core.rfind('@').filter(|&i| i > 0).or_else(|| core.rfind('/'))?;
+    let (name, version) = (&core[..at], core[at + 1..].split('_').next().unwrap_or("").trim());
+    let well_formed = name.strip_prefix('@').map_or(!name.contains('/'), |rest| rest.matches('/').count() == 1);
+    (well_formed && version.starts_with(|c: char| c.is_ascii_digit())).then(|| (name.to_owned(), version.to_owned()))
+}
+
+/// poetry.lock and uv.lock, both TOML with a `[[package]]` array.
+fn python_lock(t: &toml::Table, source: &Source, report: &mut Report) {
+    for package in t.get("package").and_then(toml::Value::as_array).into_iter().flatten() {
+        let field = |key: &str| package.get(key).and_then(toml::Value::as_str);
+        let (Some(name), Some(version)) = (field("name"), field("version")) else { continue };
+        // The project's own packages and local or VCS dependencies are not PyPI releases.
+        if is_local_python(package.get("source")) { continue; }
+        // PyPI treats `Flask_Login` and `flask-login` as one name.
+        add(report, source, Ecosystem::PyPi, &name.to_lowercase().replace(['_', '.'], "-"), version);
+    }
+}
+
+fn is_local_python(source: Option<&toml::Value>) -> bool {
+    let Some(source) = source.and_then(toml::Value::as_table) else { return false };
+    ["editable", "virtual", "directory", "path", "git", "url"].iter().any(|k| source.contains_key(*k))
+        || matches!(source.get("type").and_then(toml::Value::as_str), Some("directory" | "file" | "git" | "url"))
 }
 
 /// Records the pinned versions and returns every package name.

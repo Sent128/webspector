@@ -51,6 +51,10 @@ const KEEP_PREPARED: usize = 8;
 const LOG_FILE_LIMIT: u64 = 200 * 1024 * 1024;
 const TRIAGE_GROUPS: usize = 5;
 const EMBED_BATCH: usize = 16;
+/// A code review reads the files of the most recent commits first, then the rest, up to a cap.
+const REVIEW_COMMITS: usize = 10;
+const REVIEW_FILES: usize = 25;
+const REVIEW_FILE_BYTES: u64 = 64 * 1024;
 
 /// Parsing, Git and SQLite work runs off the async threads so the window stays responsive.
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
@@ -425,6 +429,17 @@ impl App {
             })
             .await?;
             evidence.related = self.related_code(ws, &evidence, settings).await?;
+        } else if request.agent == AgentKind::CodeReview {
+            let (r, is_git) = (root.clone(), ws.is_git);
+            let recent: Vec<String> = ws.recent_commits.iter().take(REVIEW_COMMITS).flat_map(|c| c.files.clone()).collect();
+            (evidence.folders, evidence.source_files, evidence.commits) = blocking(move || {
+                let folders = workspace::folder_tree(&r);
+                let files = workspace::code_files(&r, &recent, REVIEW_FILES);
+                let source_files = files.iter().filter_map(|f| workspace::read_up_to(&r, f, REVIEW_FILE_BYTES).ok().map(|text| (f.clone(), text))).collect();
+                let commits = if is_git && !files.is_empty() { workspace::commits_touching(&r, &files, 5)? } else { Vec::new() };
+                Ok((folders, source_files, commits))
+            })
+            .await?;
         } else {
             evidence.analysis = Some(self.analyze_workspace(&ws.id).await?);
             if request.agent == AgentKind::Architecture {
@@ -434,7 +449,7 @@ impl App {
             evidence.vulnerabilities = self.vulnerabilities.lock().expect("lock").get(&ws.id).cloned().unwrap_or_default();
             // Lockfiles are huge, and their useful part is already in the vulnerability list.
             evidence.config_files = ws.config_files.iter()
-                .filter(|f| !f.ends_with("package-lock.json") && !f.ends_with("Cargo.lock"))
+                .filter(|f| !collectors::iac::is_lockfile(f))
                 .filter_map(|f| workspace::read(&root, f).ok().map(|text| (f.clone(), text))).collect();
         }
         Ok(evidence)
@@ -511,6 +526,7 @@ impl App {
             AgentReport::Architecture(r) => &r.summary,
             AgentReport::BugTriage(r) => r.root_causes.first().map_or(&r.summary, |c| &c.title),
             AgentReport::Security(r) => &r.summary,
+            AgentReport::CodeReview(r) => r.issues.first().map_or(&r.summary, |i| &i.title),
         };
         let label: String = summary.chars().take(90).collect();
         let diagnosis = Diagnosis {
