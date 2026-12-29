@@ -2,16 +2,18 @@ import { useState } from "react";
 import { ActionError, Button, Field, Section } from "../../components/ui";
 import { useAction } from "../../hooks/useAction";
 import { useApp } from "../../hooks/useApp";
+import { useResource } from "../../hooks/useResource";
 import { msg, t } from "../../lib/i18n";
 import { ipc } from "../../lib/ipc";
-import { PROVIDERS, providerLabel } from "../../lib/labels";
+import { PROVIDERS, providerLabel, RETENTION_CHOICES, retentionLabel } from "../../lib/labels";
+import { destinationKey, isCloud } from "../../lib/provider";
 import type { Message } from "../../types/generated/Message";
 import type { ModelChoices } from "../../types/generated/ModelChoices";
 import type { ProviderKind } from "../../types/generated/ProviderKind";
 import type { SectionProps } from "./SettingsPage";
 
 const ABOUT: Record<ProviderKind, Message> = {
-  ollama: msg("Runs on this computer and works offline"),
+  ollama: msg("Runs on this computer and works offline, except models from Ollama's cloud"),
   openAiCompatible: msg("LM Studio, vLLM or a company gateway"),
   anthropic: msg("Cloud. Needs an API key"),
   openAi: msg("Cloud. Needs an API key"),
@@ -30,7 +32,7 @@ export function AiSection({ draft, edit }: SectionProps) {
           {PROVIDERS.map((p) => (
             <label key={p} className="flex items-center gap-3 border-b border-line px-2 py-2 has-checked:bg-accent-soft">
               <input type="radio" name="provider" checked={p === provider} onChange={() => edit({ provider: p })} />
-              <span className="w-40 font-medium">{providerLabel[p]}</span>
+              <span className="w-40 shrink-0 font-medium">{providerLabel[p]}</span>
               <span className="text-sm text-ink-2">{t(ABOUT[p])}</span>
             </label>
           ))}
@@ -48,6 +50,7 @@ export function AiSection({ draft, edit }: SectionProps) {
             onChange={(v) => setModel(provider, v)}
             unsavedUrl={(provider === "ollama" && draft.ollamaUrl !== settings.ollamaUrl) || (provider === "openAiCompatible" && draft.openAiCompatibleUrl !== settings.openAiCompatibleUrl)}
           />
+          <Retention draft={draft} edit={edit} />
         </div>
       </Section>
       <div>
@@ -71,6 +74,40 @@ export function AiSection({ draft, edit }: SectionProps) {
         </Section>
       </div>
     </div>
+  );
+}
+
+/** Only for a destination outside this network. For a server the user runs, that is known once its URL is saved. */
+function Retention({ draft, edit }: SectionProps) {
+  const { settings, destination: saved } = useApp();
+  const { provider } = draft;
+  const vendor = isCloud(provider);
+  const drafted = useResource(destinationKey(draft), () => (vendor ? ipc.checkDestination(draft) : Promise.resolve(null)));
+  const shown = vendor ? drafted.resource : provider === settings.provider ? saved : null;
+  const place = shown?.status === "ready" ? shown.data : null;
+  if (!vendor && (!place || place.isLocal)) return null;
+  const chosen = draft.retention[provider];
+  // Ollama's own cloud says it keeps nothing, so there is nothing to allow.
+  if (!vendor && !place?.blocked && chosen === "refuse") return place && <p className="text-sm text-ink-2">{t(place.retention)}</p>;
+  return (
+    <fieldset>
+      <legend className="pb-1 text-sm font-medium">{t("May {provider} keep the data you send?", { provider: providerLabel[provider] })}</legend>
+      {RETENTION_CHOICES.map((choice) => (
+        <label key={choice} className="flex items-start gap-3 border-b border-line px-2 py-2 has-checked:bg-accent-soft">
+          <input type="radio" name="retention" className="mt-[3px]" checked={chosen === choice} onChange={() => edit({ retention: { ...draft.retention, [provider]: choice } })} />
+          <span>
+            <span className="block font-medium">{t(retentionLabel[choice].name)}</span>
+            <span className="block text-sm text-ink-2">{t(retentionLabel[choice].about)}</span>
+          </span>
+        </label>
+      ))}
+      {place && (
+        <div role="status" className="pt-2 text-sm text-ink-2">
+          <p>{t(place.retention)}</p>
+          {vendor && place.blocked && chosen !== "refuse" && <p className="font-semibold text-high">{t(place.blocked)}</p>}
+        </div>
+      )}
+    </fieldset>
   );
 }
 

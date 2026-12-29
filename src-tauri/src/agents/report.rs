@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 use crate::error::{AppError, Result};
 use crate::i18n::Message;
-use crate::types::{AgentReport, Concern, Confidence, Diagnosis, EdgeOrigin, ExportFormat, ArchGraph, Language, PatchStatus, Severity};
+use crate::types::{AgentReport, ClaimCheck, Concern, Confidence, Diagnosis, EdgeOrigin, ExportFormat, ArchGraph, Language, PatchStatus, Severity};
 
 pub fn render(d: &Diagnosis, format: ExportFormat, language: Language) -> Result<String> {
     match format {
@@ -37,6 +37,7 @@ fn confidence(c: Confidence) -> Message {
 fn status(s: PatchStatus) -> Message {
     match s {
         PatchStatus::Applies => tr!("Applies to the current file"),
+        PatchStatus::BreaksFile => tr!("Would break the file"),
         PatchStatus::SearchNotFound => tr!("Original code not found"),
         PatchStatus::Ambiguous => tr!("Original code found more than once"),
         PatchStatus::TouchesRedacted => tr!("Touches a redacted value"),
@@ -65,6 +66,11 @@ impl Markdown {
         self.heading(1, &title);
         self.item(tr!("Date: {date}", date = d.created_at.format("%Y-%m-%d %H:%M UTC")));
         self.item(tr!("Model: {provider} / {model}", provider = format!("{:?}", d.provider), model = d.model));
+        if let Some(model) = &d.answered_by { self.item(tr!("Answered by {model}, because the chosen model declined", model)); }
+        if !d.checks.is_empty() {
+            let passed = d.checks.iter().filter(|c| c.problems.is_empty()).count();
+            self.item(tr!("Claims whose evidence the app found: {passed} of {total}", passed, total = d.checks.len()));
+        }
         self.end_list();
 
         let (AgentReport::Architecture(crate::types::ArchitectureReport { summary, .. })
@@ -73,11 +79,13 @@ impl Markdown {
         self.section(tr!("Summary"));
         self.paragraph(summary);
 
+        // In the order the claims are written below.
+        let mut checks = d.checks.iter();
         match &d.output {
             AgentReport::Architecture(r) => {
                 if let Some(graph) = &d.graph { self.diagram(graph); }
-                self.concerns(tr!("Bottlenecks"), &r.bottlenecks);
-                self.concerns(tr!("Single points of failure"), &r.single_points_of_failure);
+                self.concerns(tr!("Bottlenecks"), &r.bottlenecks, &mut checks);
+                self.concerns(tr!("Single points of failure"), &r.single_points_of_failure, &mut checks);
             }
             AgentReport::BugTriage(r) => {
                 self.section(tr!("Root causes"));
@@ -88,6 +96,7 @@ impl Markdown {
                     for l in &c.locations { let _ = writeln!(self.out, "- `{}:{}` {}", l.file, l.line, l.why); }
                     for e in &c.evidence { self.item(tr!("Evidence: {text}", text = e)); }
                     if !c.suspect_commit.is_empty() { self.item(tr!("Suspect commit: {commit}", commit = format!("`{}`", c.suspect_commit))); }
+                    self.unconfirmed(checks.next());
                     self.end_list();
                 }
                 if !r.verification.is_empty() {
@@ -102,8 +111,9 @@ impl Markdown {
                 for i in &r.issues {
                     self.heading(3, &format!("[{}] {}", severity(i.severity), i.title));
                     self.paragraph(&i.explanation);
-                    self.item(tr!("Evidence: {text}", text = i.evidence));
+                    for e in &i.evidence { self.item(tr!("Evidence: {text}", text = e)); }
                     self.item(tr!("Fix: {text}", text = i.remediation));
+                    self.unconfirmed(checks.next());
                     self.end_list();
                 }
             }
@@ -114,14 +124,20 @@ impl Markdown {
 
     fn nothing_found(&mut self) { let text = self.t(tr!("Nothing found in the evidence")); self.paragraph(&text); }
 
-    fn concerns(&mut self, title: Message, list: &[Concern]) {
+    fn unconfirmed(&mut self, check: Option<&ClaimCheck>) {
+        for problem in check.into_iter().flat_map(|c| &c.problems) { self.item(tr!("Not confirmed: {problem}", problem = *problem)); }
+    }
+
+    fn concerns(&mut self, title: Message, list: &[Concern], checks: &mut std::slice::Iter<'_, ClaimCheck>) {
         self.section(title);
         if list.is_empty() { self.nothing_found(); }
         for c in list {
             self.heading(3, &format!("[{}] {}", severity(c.severity), c.title));
             self.paragraph(&c.explanation);
             if !c.components.is_empty() { self.item(tr!("Components: {list}", list = c.components.join(", "))); }
+            for e in &c.evidence { self.item(tr!("Evidence: {text}", text = e)); }
             self.item(tr!("Recommendation: {text}", text = c.recommendation));
+            self.unconfirmed(checks.next());
             self.end_list();
         }
     }

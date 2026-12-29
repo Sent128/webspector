@@ -27,7 +27,7 @@ pub async fn complete(target: &Target, key: &str, request: Request<'_>) -> Resul
         .filter(|p| p["thought"] != true).filter_map(|p| p["text"].as_str()).collect();
     if text.is_empty() { return Err(AppError::Upstream(tr!("Gemini returned no text"))); }
     let usage = &reply["usageMetadata"];
-    Ok(Reply { text, input_tokens: tokens(&usage["promptTokenCount"]), output_tokens: tokens(&usage["candidatesTokenCount"]) + tokens(&usage["thoughtsTokenCount"]) })
+    Ok(Reply { text, input_tokens: tokens(&usage["promptTokenCount"]), output_tokens: tokens(&usage["candidatesTokenCount"]) + tokens(&usage["thoughtsTokenCount"]), answered_by: None })
 }
 
 pub async fn list_models(target: &Target, key: &str) -> Result<Vec<String>> {

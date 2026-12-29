@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { AppError } from "../types/generated/AppError";
 import type { ConnectorConfig } from "../types/generated/ConnectorConfig";
 import type { CustomRule } from "../types/generated/CustomRule";
+import type { Destination } from "../types/generated/Destination";
 import type { Diagnosis } from "../types/generated/Diagnosis";
 import type { DiagnosisRequest } from "../types/generated/DiagnosisRequest";
 import type { ExportFormat } from "../types/generated/ExportFormat";
@@ -56,6 +57,8 @@ export const ipc = {
   listModels: (provider: ProviderKind) => invoke<string[]>("list_models", { provider }),
   previewRedaction: (text: string, rules: CustomRule[]) => invoke<RedactionPreview>("preview_redaction", { text, rules }),
 
+  /** Where a payload would go with these settings, and whether they allow it. Sends no data of yours. */
+  checkDestination: (settings: Settings) => invoke<Destination>("check_destination", { settings }),
   /** Builds and sanitizes the payload locally. Sends nothing. */
   prepareDiagnosis: (request: DiagnosisRequest) => invoke<PayloadPreview>("prepare_diagnosis", { request }),
   /** Sends exactly the previewed payload. Can take minutes. */

@@ -1,6 +1,7 @@
 //! One gateway for every model provider (spec 3.1). It accepts only `Sanitized` text.
 
 mod anthropic;
+mod destination;
 mod gemini;
 mod ollama;
 mod openai;
@@ -12,9 +13,9 @@ use url::Url;
 
 use crate::error::{AppError, Result};
 use crate::sanitizer::Sanitized;
-use crate::types::{ProviderKind, Settings};
+use crate::types::{Destination, ProviderKind, RetentionChoice, Settings};
 
-pub use ollama::embed;
+pub use ollama::{cloud_host, embed};
 
 pub struct Request<'a> {
     pub system: &'a Sanitized,
@@ -25,7 +26,13 @@ pub struct Request<'a> {
 }
 
 #[derive(Debug)]
-pub struct Reply { pub text: String, pub input_tokens: u32, pub output_tokens: u32 }
+pub struct Reply {
+    pub text: String,
+    pub input_tokens: u32,
+    pub output_tokens: u32,
+    /// Set when another model took over because the chosen one declined.
+    pub answered_by: Option<String>,
+}
 
 /// Where a request goes. Fixed when the payload is prepared, so changing settings afterwards
 /// cannot redirect a payload the user already approved.
@@ -48,6 +55,8 @@ impl Target {
         };
         Ok(Self { kind, base: parse_base(base)?, model: model.clone() })
     }
+
+    pub async fn destination(&self, choice: RetentionChoice) -> Result<Destination> { destination::inspect(self, choice).await }
 
     pub async fn complete(&self, key: Option<&str>, request: Request<'_>) -> Result<Reply> {
         match self.kind {

@@ -34,7 +34,7 @@ fn a_tight_budget_keeps_the_first_sections_and_reports_the_rest() {
 
 #[test]
 fn reports_are_read_with_or_without_a_code_fence_and_garbage_is_an_error() {
-    let json = r#"{"summary":"s","issues":[{"severity":"low","title":"a","explanation":"","evidence":"","remediation":""},{"severity":"critical","title":"b","explanation":"","evidence":"","remediation":""}],"edits":[]}"#;
+    let json = r#"{"summary":"s","issues":[{"severity":"low","title":"a","explanation":"","evidence":[],"remediation":""},{"severity":"critical","title":"b","explanation":"","evidence":[],"remediation":""}],"edits":[]}"#;
     for text in [json.to_owned(), format!("Here:\n```json\n{json}\n```")] {
         let AgentReport::Security(r) = parse_report(AgentKind::Security, &text).unwrap() else { panic!() };
         assert_eq!(r.issues[0].title, "b", "worst issue comes first");
@@ -119,4 +119,33 @@ fn a_secret_next_to_the_change_never_reaches_the_diff() {
     let p = patch::build(dir.path(), &[edit("c.js", "retries = 1", "retries = 3")], &sanitizer());
     assert_eq!(p[0].status, PatchStatus::TouchesRedacted);
     assert!(!p[0].diff.contains("hunter2") && p[0].diff.contains("+const retries = 3;"), "{}", p[0].diff);
+}
+
+/// The first two are what a 7B model really answered for the shop fixture.
+#[test]
+fn an_edit_that_fits_but_breaks_the_file_is_not_called_applicable() {
+    let dir = tempfile::tempdir().unwrap();
+    for (file, text) in [
+        ("compose.yml", "services:\n  redis:\n    image: redis\n---\nother: 1\n"),
+        ("orders.js", "function a(o) {\n  return o.b;\n}\n"),
+        ("package.json", "{\"a\": 1}\n"),
+        ("Cargo.toml", "[package]\nname = \"a\"\n"),
+        ("chart.yaml", "image: {{ .Values.image }}:{{ tag }}\n  odd: [\n"),
+        ("notes.md", "a :)\n"),
+    ] { std::fs::write(dir.path().join(file), text).unwrap(); }
+    for (e, status) in [
+        (edit("compose.yml", "  redis:", "  redis:\n    image: redis:7"), PatchStatus::BreaksFile),
+        (edit("orders.js", "function a(o) {", "function a(o) {\n  if (!o) return null;\n  return o.b;\n}"), PatchStatus::BreaksFile),
+        (edit("package.json", "1}", "1"), PatchStatus::BreaksFile),
+        (edit("Cargo.toml", "[package]", "[package]\nname = \"b\""), PatchStatus::BreaksFile),
+        (edit("new.json", "", "{"), PatchStatus::BreaksFile),
+        (edit("compose.yml", "image: redis", "image: redis:7"), PatchStatus::Applies),
+        (edit("orders.js", "return o.b;", "return o?.b ?? {};"), PatchStatus::Applies),
+        (edit("chart.yaml", "odd: [", "odd: [["), PatchStatus::Applies),
+        (edit("notes.md", "a :)", "a (:"), PatchStatus::Applies),
+    ] {
+        let p = patch::build(dir.path(), std::slice::from_ref(&e), &sanitizer());
+        assert_eq!((p.len(), p[0].status), (1, status), "{e:?}");
+        assert!(!p[0].diff.is_empty(), "the user still sees what was meant");
+    }
 }

@@ -4,8 +4,9 @@ import type { CustomRule } from "./CustomRule";
 import type { Language } from "./Language";
 import type { ModelChoices } from "./ModelChoices";
 import type { ProviderKind } from "./ProviderKind";
+import type { RetentionChoices } from "./RetentionChoices";
 
-export type Settings = { provider: ProviderKind, models: ModelChoices, ollamaUrl: string, openAiCompatibleUrl: string, 
+export type Settings = { provider: ProviderKind, models: ModelChoices, retention: RetentionChoices, ollamaUrl: string, openAiCompatibleUrl: string, 
 /**
  * Blocks every non-local connection in the Rust core.
  */

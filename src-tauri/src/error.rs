@@ -15,6 +15,9 @@ pub enum AppError {
     /// Offline mode refused the connection before any packet left.
     #[error("{0}")]
     OfflineBlocked(Message),
+    /// The user has not allowed the provider to keep what it receives.
+    #[error("{0}")]
+    RetentionBlocked(Message),
     /// The circuit breaker is open for this host.
     #[error("{0}")]
     CircuitOpen(Message),
@@ -37,7 +40,7 @@ pub enum AppError {
 impl AppError {
     pub fn into_message(self) -> Message {
         match self {
-            Self::Invalid(m) | Self::OfflineBlocked(m) | Self::CircuitOpen(m) | Self::MissingSecret(m) | Self::Unauthorized(m)
+            Self::Invalid(m) | Self::OfflineBlocked(m) | Self::RetentionBlocked(m) | Self::CircuitOpen(m) | Self::MissingSecret(m) | Self::Unauthorized(m)
             | Self::Network(m) | Self::Upstream(m) | Self::Storage(m) | Self::NotFound(m) => m,
         }
     }

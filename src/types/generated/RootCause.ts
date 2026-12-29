@@ -4,7 +4,7 @@ import type { Confidence } from "./Confidence";
 
 export type RootCause = { title: string, explanation: string, confidence: Confidence, 
 /**
- * Quotes from the supplied logs, code or commits.
+ * Lines copied exactly from the supplied logs, code or commits.
  */
 evidence: Array<string>, locations: Array<CodeRef>, 
 /**

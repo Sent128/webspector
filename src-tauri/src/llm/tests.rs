@@ -14,10 +14,12 @@ fn target(kind: ProviderKind, server: &MockServer) -> Target {
     Target { kind, base: Url::parse(&server.uri()).unwrap(), model: "m1".into() }
 }
 
-fn sse(stop: &str) -> ResponseTemplate {
+fn sse(stop: &str) -> ResponseTemplate { sse_from("m1", stop) }
+
+fn sse_from(model: &str, stop: &str) -> ResponseTemplate {
     let event = |name: &str, data: Value| format!("event: {name}\ndata: {data}\n\n");
     let body = [
-        event("message_start", json!({"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"m1","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":11,"output_tokens":1}}})),
+        event("message_start", json!({"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":model,"content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":11,"output_tokens":1}}})),
         event("content_block_start", json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}})),
         event("content_block_delta", json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"{\"ok\":1}"}})),
         event("content_block_stop", json!({"type":"content_block_stop","index":0})),
@@ -41,12 +43,16 @@ fn answer(kind: ProviderKind, cut_off: bool) -> ResponseTemplate {
 }
 
 async fn ask(kind: ProviderKind, response: ResponseTemplate, evidence: &str) -> (Result<Reply>, Vec<wiremock::Request>) {
+    ask_model(kind, "m1", response, evidence).await
+}
+
+async fn ask_model(kind: ProviderKind, model: &str, response: ResponseTemplate, evidence: &str) -> (Result<Reply>, Vec<wiremock::Request>) {
     let server = MockServer::start().await;
     Mock::given(method("POST")).respond_with(response).mount(&server).await;
     let user = Sanitizer::new(&[]).unwrap().clean(evidence, &mut Tally::default());
     let schema = agents::schema(AgentKind::BugTriage);
     let request = Request { system: &Sanitized::from_static("system text"), user: &user, schema: &schema, estimated_tokens: 100 };
-    let reply = target(kind, &server).complete(Some("test-key"), request).await;
+    let reply = Target { model: model.into(), ..target(kind, &server) }.complete(Some("test-key"), request).await;
     (reply, server.received_requests().await.unwrap())
 }
 
@@ -92,6 +98,79 @@ async fn a_rejected_key_and_a_redirect_are_reported() {
 async fn anthropic_refusal_is_reported() {
     let (reply, _) = ask(ProviderKind::Anthropic, sse("refusal"), "x").await;
     assert!(matches!(reply, Err(AppError::Upstream(m)) if m.to_string().contains("declined")));
+}
+
+#[tokio::test]
+async fn a_declined_request_goes_to_the_same_family_with_the_same_effort() {
+    for (model, others) in [
+        ("claude-opus-5-6", &["claude-opus-5-5", "claude-opus-5"][..]),
+        ("claude-opus-5-5", &["claude-opus-5", "claude-opus-4-8"]),
+        ("claude-sonnet-5-6", &["claude-sonnet-5-5", "claude-sonnet-5"]),
+        ("claude-sonnet-5-5", &["claude-sonnet-5"]),
+        ("claude-fable-5-2", &["claude-fable-5-1"]),
+    ] {
+        let (reply, sent) = ask_model(ProviderKind::Anthropic, model, sse_from(others[0], "end_turn"), "x").await;
+        assert_eq!(reply.unwrap().answered_by.as_deref(), Some(others[0]), "the user learns which model answered");
+        let body: Value = sent[0].body_json().unwrap();
+        let named: Vec<_> = body["fallbacks"].as_array().unwrap().iter().map(|f| f["model"].as_str().unwrap()).collect();
+        assert_eq!(named, others, "{model}");
+        assert_eq!((&body["thinking"]["type"], &body["output_config"]["effort"]), (&json!("adaptive"), &json!("high")), "{model}");
+        assert!(body["output_config"]["format"]["schema"].is_object(), "{model}: {body}");
+
+        let (reply, _) = ask_model(ProviderKind::Anthropic, model, sse_from(model, "end_turn"), "x").await;
+        assert_eq!(reply.unwrap().answered_by, None, "{model} answered itself");
+    }
+    let (_, sent) = ask_model(ProviderKind::Anthropic, "claude-haiku-4-5", sse("end_turn"), "x").await;
+    let body: Value = sent[0].body_json().unwrap();
+    assert!(body.get("fallbacks").is_none() && body.get("thinking").is_none() && body["output_config"].get("effort").is_none(), "{body}");
+}
+
+#[tokio::test]
+async fn openai_is_told_not_to_store_the_answer() {
+    let stored = async |kind| ask(kind, answer(kind, false), "x").await.1[0].body_json::<Value>().unwrap().get("store").cloned();
+    assert_eq!(stored(ProviderKind::OpenAi).await, Some(json!(false)));
+    assert_eq!(stored(ProviderKind::OpenAiCompatible).await, None, "other servers may reject a field they do not know");
+}
+
+#[tokio::test]
+async fn a_provider_that_may_keep_data_is_blocked_until_the_user_allows_it() {
+    use RetentionChoice::{Accept, Refuse, ZeroRetention};
+    let blocked = async |kind, base: &str, model: &str, choice| {
+        let place = Target { kind, base: Url::parse(base).unwrap(), model: model.into() }.destination(choice).await.unwrap();
+        assert!(!place.is_local, "{base}");
+        place.blocked.is_some()
+    };
+    for (kind, base) in [
+        (ProviderKind::Anthropic, "https://api.anthropic.com"), (ProviderKind::OpenAi, "https://api.openai.com/v1"),
+        (ProviderKind::Gemini, "https://generativelanguage.googleapis.com/v1beta"),
+        (ProviderKind::Ollama, "http://203.0.113.7:11434"), (ProviderKind::OpenAiCompatible, "https://203.0.113.7/v1"),
+    ] {
+        let got = [blocked(kind, base, "m1", Refuse).await, blocked(kind, base, "m1", ZeroRetention).await, blocked(kind, base, "m1", Accept).await];
+        assert_eq!(got, [true, false, false], "{kind:?}");
+    }
+    for model in ["claude-opus-5-6", "claude-fable-5-2", "claude-fable-5", "claude-mythos-5-1"] {
+        assert!(blocked(ProviderKind::Anthropic, "https://api.anthropic.com", model, ZeroRetention).await, "{model} needs 30 days of retention");
+    }
+    assert!(!blocked(ProviderKind::Anthropic, "https://api.anthropic.com", &Settings::default().models.anthropic, ZeroRetention).await, "the default model runs without retention");
+    assert_eq!(ProviderKind::ALL.iter().map(|k| Settings::default().retention.of(*k)).collect::<Vec<_>>(), [Refuse; 5]);
+}
+
+#[tokio::test]
+async fn an_ollama_model_that_runs_in_the_cloud_is_not_called_local() {
+    for (model, body, cloud) in [
+        ("gemma4", json!({}), None),
+        ("mine", json!({"remote_host": "https://ollama.com:443", "remote_model": "gpt-oss:120b"}), Some("https://ollama.com:443")),
+        ("mine", json!({"remote_host": "ollama.com"}), Some("https://ollama.com")),
+        ("gpt-oss:120b-cloud", json!({}), Some("https://ollama.com")),
+        ("glm:cloud", json!({"remote_host": ""}), Some("https://ollama.com")),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST")).and(path("/api/show")).respond_with(ResponseTemplate::new(200).set_body_json(body)).mount(&server).await;
+        let place = Target { model: model.into(), ..target(ProviderKind::Ollama, &server) }.destination(RetentionChoice::Refuse).await.unwrap();
+        assert_eq!((place.is_local, (!place.is_local).then_some(place.address.as_str())), (cloud.is_none(), cloud), "{model}");
+    }
+    let silent = MockServer::start().await;
+    assert!(target(ProviderKind::Ollama, &silent).destination(RetentionChoice::Refuse).await.is_err(), "no answer is not proof that the model is local");
 }
 
 #[tokio::test]

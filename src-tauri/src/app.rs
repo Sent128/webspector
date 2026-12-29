@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::Notify;
 
 use crate::agents::evidence::Evidence;
-use crate::agents::{self, patch, report};
+use crate::agents::{self, check, patch, report};
 use crate::collectors::{self, cloudwatch::AwsCredentials, workspace};
 use crate::context::index::CodeIndex;
 use crate::context::{dedupe, frames};
@@ -283,7 +283,7 @@ impl App {
         };
         let model = settings.models.embedding.trim();
         if !model.is_empty() {
-            let base = self.embedding_host(&settings).await?;
+            let base = self.embedding_host(&settings, model).await?;
             loop {
                 let batch = self.index.lock().expect("lock").pending(id, model, EMBED_BATCH)?;
                 if batch.is_empty() { break; }
@@ -300,9 +300,9 @@ impl App {
     }
 
     /// Embedding input is raw source code, so it may only go to this machine or the local network.
-    async fn embedding_host(&self, settings: &Settings) -> Result<url::Url> {
+    async fn embedding_host(&self, settings: &Settings, model: &str) -> Result<url::Url> {
         let base = llm::parse_base(&settings.ollama_url)?;
-        if !crate::net::is_local(&base).await {
+        if !crate::net::is_local(&base).await || llm::cloud_host(&base, model).await?.is_some() {
             return Err(AppError::Invalid(tr!("Embeddings need the source code of the whole workspace, so they only run on an Ollama server on this computer or the local network")));
         }
         Ok(base)
@@ -338,12 +338,25 @@ impl App {
         target.list_models(self.provider_key(kind)?.as_deref()).await
     }
 
+    /// Tells the settings page and the status line what the preview would say. Sends no evidence.
+    pub async fn check_destination(&self, settings: &Settings) -> Result<Destination> {
+        self.destination(&Target::from_settings(settings, settings.provider)?, settings.retention.of(settings.provider)).await
+    }
+
+    /// Fails when offline mode or plain HTTP rules the place out.
+    async fn destination(&self, target: &Target, choice: RetentionChoice) -> Result<Destination> {
+        self.net.guard_confidential(&target.base).await?;
+        let destination = target.destination(choice).await?;
+        // A local Ollama may forward the model to its cloud.
+        self.net.guard_confidential(&llm::parse_base(&destination.address)?).await?;
+        Ok(destination)
+    }
+
     pub async fn prepare_diagnosis(&self, request: DiagnosisRequest) -> Result<PayloadPreview> {
         let settings = self.db.settings()?;
         let target = Target::from_settings(&settings, settings.provider)?;
         if target.model.trim().is_empty() { return Err(AppError::Invalid(tr!("Choose a model in Settings first"))); }
-        self.net.guard_confidential(&target.base).await?;
-        let is_local = crate::net::is_local(&target.base).await;
+        let destination = self.destination(&target, settings.retention.of(target.kind)).await?;
 
         let workspace = request.workspace_id.as_deref().map(|id| self.db.workspace(id)).transpose()?;
         let evidence = self.gather(&request, workspace.as_ref(), &settings).await?;
@@ -364,8 +377,7 @@ impl App {
             agent,
             provider: target.kind,
             model: target.model.clone(),
-            destination: target.base.to_string(),
-            is_local,
+            destination,
             system: prompt.system.as_str().into(),
             user: prompt.user.as_str().into(),
             redactions: prompt.tally.counts(),
@@ -438,11 +450,11 @@ impl App {
         Sanitizer::new(&settings.custom_rules)?.clean_string(&mut query, &mut Tally::default());
 
         let vector = match &ws.index.embedding_model {
-            Some(model) => {
-                let base = self.embedding_host(settings).await?;
-                // Search still works on keywords when Ollama is not running.
-                llm::embed(&base, model, std::slice::from_ref(&query)).await.ok().and_then(|v| v.into_iter().next()).map(|v| (model.clone(), v))
-            }
+            // Search still works on keywords when Ollama is not running or may not get the text.
+            Some(model) => match self.embedding_host(settings, model).await {
+                Ok(base) => llm::embed(&base, model, std::slice::from_ref(&query)).await.ok().and_then(|v| v.into_iter().next()).map(|v| (model.clone(), v)),
+                Err(_) => None,
+            },
             None => None,
         };
         let found = self.index.lock().expect("lock").search(&ws.id, &query, vector.as_ref().map(|(m, v)| (m.as_str(), v.as_slice())), 12)?;
@@ -463,8 +475,12 @@ impl App {
         let schema = agents::schema(prepared.preview.agent);
         let request = llm::Request { system: &prepared.system, user: &prepared.user, schema: &schema, estimated_tokens: prepared.preview.estimated_tokens };
         let send = async {
-            // Offline mode may have been switched on after the preview.
-            self.net.guard_confidential(&prepared.target.base).await?;
+            // Offline mode may have been switched on after the preview, and the model behind a name on
+            // a local server may have been replaced by one that runs elsewhere.
+            let choice = self.db.settings()?.retention.of(prepared.target.kind);
+            let now = self.destination(&prepared.target, choice).await?;
+            if now != prepared.preview.destination { return Err(AppError::Invalid(tr!("The model now runs somewhere else than the preview says. Create a new preview"))); }
+            if let Some(reason) = now.blocked { return Err(AppError::RetentionBlocked(reason)); }
             // The keychain may stop here to ask the user, who can cancel meanwhile.
             let key = self.provider_key(prepared.target.kind)?;
             prepared.target.complete(key.as_deref(), request).await
@@ -484,6 +500,7 @@ impl App {
     fn finish(&self, prepared: &Prepared, reply: llm::Reply) -> Result<Diagnosis> {
         let mut output = agents::parse_report(prepared.preview.agent, &reply.text)?;
         if let Some(root) = &prepared.root { agents::localize(&mut output, root); }
+        let checks = check::run(&output, prepared.user.as_str(), prepared.root.as_deref(), prepared.graph.as_ref());
         let sanitizer = Sanitizer::new(&self.db.settings()?.custom_rules)?;
         let patches = prepared.root.as_deref().map(|r| patch::build(r, agents::edits(&output), &sanitizer)).unwrap_or_default();
         let graph = match (&output, &prepared.graph) {
@@ -497,8 +514,8 @@ impl App {
         };
         let label: String = summary.chars().take(90).collect();
         let diagnosis = Diagnosis {
-            id: new_id(), created_at: Utc::now(), provider: prepared.target.kind, model: prepared.target.model.clone(),
-            output, graph, patches, redactions: prepared.preview.redactions.clone(),
+            id: new_id(), created_at: Utc::now(), provider: prepared.target.kind, model: prepared.target.model.clone(), answered_by: reply.answered_by,
+            output, checks, graph, patches, redactions: prepared.preview.redactions.clone(),
             input_tokens: reply.input_tokens, output_tokens: reply.output_tokens,
         };
         self.db.insert(&diagnosis.id, HistoryKind::Diagnosis, &label, diagnosis.created_at, &diagnosis)?;

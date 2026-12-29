@@ -3,4 +3,4 @@
 /**
  * Why a proposed edit is, or is not, an applicable patch.
  */
-export type PatchStatus = "applies" | "searchNotFound" | "ambiguous" | "touchesRedacted" | "fileMissing" | "unreadable" | "outsideWorkspace";
+export type PatchStatus = "applies" | "breaksFile" | "searchNotFound" | "ambiguous" | "touchesRedacted" | "fileMissing" | "unreadable" | "outsideWorkspace";

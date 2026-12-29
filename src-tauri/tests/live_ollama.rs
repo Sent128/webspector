@@ -48,6 +48,7 @@ async fn agents_answer_with_a_real_model() {
         let started = Instant::now();
         let d = app.run_diagnosis(&preview.id).await.unwrap();
         println!("\n===== {agent:?} in {:.0?}: estimated {} tokens, model counted {} in / {} out", started.elapsed(), preview.estimated_tokens, d.input_tokens, d.output_tokens);
+        println!("{}", preview.destination.retention);
         let file = data.path().join("r.md");
         app.export_diagnosis(&d.id, ExportFormat::Markdown, &file).unwrap();
         println!("{}", std::fs::read_to_string(&file).unwrap());

@@ -148,13 +148,14 @@ function Overview({ items }: { items: HistoryItem[] }) {
 }
 
 function StatusLine() {
-  const { active, settings, secrets, go } = useApp();
-  const ready = readiness(settings, secrets.status === "ready" ? secrets.data : null);
+  const { active, settings, secrets, destination, go } = useApp();
+  const ready = readiness(settings, secrets, destination);
   const ai = {
     ready: `${providerLabel[settings.provider]} · ${settings.models[settings.provider]}`,
     noModel: t("{provider} has no model chosen", { provider: providerLabel[settings.provider] }),
     offline: t("{provider} does not work in offline mode", { provider: providerLabel[settings.provider] }),
     missingKey: t("{provider} has no API key", { provider: providerLabel[settings.provider] }),
+    retention: t("Your settings do not allow {provider} to keep data", { provider: providerLabel[settings.provider] }),
   }[ready.kind];
   return (
     <dl className="mb-8 grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-x-10 border-y border-line py-3 text-sm">

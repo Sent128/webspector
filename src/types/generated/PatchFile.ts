@@ -3,7 +3,7 @@ import type { PatchStatus } from "./PatchStatus";
 
 export type PatchFile = { file: string, rationale: string, status: PatchStatus, 
 /**
- * Unified diff against the file on disk. With `touchesRedacted` it is redacted for reading
- * and will not apply. Empty for every other failed status.
+ * Unified diff against the file on disk. With `breaksFile` it is only for reading, and with
+ * `touchesRedacted` it is redacted and will not apply. Empty for every other failed status.
  */
 diff: string, };

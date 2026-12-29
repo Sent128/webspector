@@ -16,7 +16,6 @@ fn authorize(target: &Target, key: Option<&str>, request: reqwest::RequestBuilde
 }
 
 pub async fn complete(target: &Target, key: Option<&str>, request: Request<'_>) -> Result<Reply> {
-    let limit = if target.kind == ProviderKind::OpenAi { "max_completion_tokens" } else { "max_tokens" };
     let mut body = json!({
         "model": target.model,
         "messages": [
@@ -25,7 +24,13 @@ pub async fn complete(target: &Target, key: Option<&str>, request: Request<'_>) 
         ],
         "response_format": {"type": "json_schema", "json_schema": {"name": "diagnosis", "strict": true, "schema": request.schema}},
     });
-    body[limit] = MAX_OUTPUT_TOKENS.into();
+    if target.kind == ProviderKind::OpenAi {
+        body["max_completion_tokens"] = MAX_OUTPUT_TOKENS.into();
+        // Keeps the answer out of the stored completions in the account's dashboard.
+        body["store"] = false.into();
+    } else {
+        body["max_tokens"] = MAX_OUTPUT_TOKENS.into();
+    }
     let reply = send_json(authorize(target, key, client(&target.base)?.post(target.url("chat/completions")))?.json(&body)).await?;
     let choice = &reply["choices"][0];
     if let Some(reason) = choice["message"]["refusal"].as_str() { return Err(refused(reason)); }
@@ -35,7 +40,7 @@ pub async fn complete(target: &Target, key: Option<&str>, request: Request<'_>) 
         _ => {}
     }
     let text = choice["message"]["content"].as_str().ok_or_else(|| AppError::Upstream(tr!("The provider returned no text")))?;
-    Ok(Reply { text: text.into(), input_tokens: tokens(&reply["usage"]["prompt_tokens"]), output_tokens: tokens(&reply["usage"]["completion_tokens"]) })
+    Ok(Reply { text: text.into(), input_tokens: tokens(&reply["usage"]["prompt_tokens"]), output_tokens: tokens(&reply["usage"]["completion_tokens"]), answered_by: None })
 }
 
 pub async fn list_models(target: &Target, key: Option<&str>) -> Result<Vec<String>> {

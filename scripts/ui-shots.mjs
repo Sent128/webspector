@@ -70,7 +70,8 @@ function installFakeIpc(fx, language, empty) {
         .replace(/app:s3cretpw@[^\s]+/, "[REDACTED_CONNECTION_STRING:0d44]");
       return { text: cleaned, redactions: [{ kind: "email", count: 1 }, { kind: "phone", count: 1 }, { kind: "connectionString", count: 1 }] };
     },
-    prepare_diagnosis: () => db.preview,
+    check_destination: ({ settings }) => db.destinations[settings.provider === "ollama" ? "local" : settings.retention[settings.provider]],
+    prepare_diagnosis: () => ({ ...db.preview, destination: commands.check_destination({ settings: db.settings }) }),
     run_diagnosis: () =>
       new Promise((resolve, reject) => {
         fake.finishRun = () => resolve(db.diagnoses[0]);
@@ -396,6 +397,21 @@ async function walkFull(browser, url, theme) {
   await app.go("Workspace");
   await app.page.waitForSelector(".react-flow__edge");
   await app.shot("35-workspace-return");
+
+  // Without leave to keep data, a payload can be read but not sent.
+  await app.go(app.say("Settings"));
+  await app.click("AI", "main button", true);
+  await app.click(app.say("Do not send"), "main label");
+  await app.click(app.say("Save"), "main button", true);
+  await app.see(app.say("Not allowed to keep data"));
+  await app.shot("36-settings-retention");
+  await app.go(app.say("Diagnose"));
+  await app.click(app.say("Change the data and diagnose again"));
+  await app.see(app.say("Your settings do not allow {provider} to keep data", { provider: "Anthropic" }));
+  await app.click(app.say("Build payload"), "main button", true);
+  await app.see(app.say("You have not allowed this provider to keep data. Choose what to allow in Settings, or use a model on this computer"));
+  await app.shot("37-diagnose-blocked");
+  expect(!(await app.page.evaluate((send) => [...document.querySelectorAll("button")].some((b) => b.checkVisibility() && b.textContent.includes(send)), app.say("Send to the cloud"))), "a blocked payload has no send button");
 
   // The switch changes what is on screen, saves the choice and keeps the page. Settings has an unsaved edit meanwhile.
   await app.go(app.say("Settings"));

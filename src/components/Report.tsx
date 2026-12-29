@@ -8,6 +8,7 @@ import { t, tn } from "../lib/i18n";
 import { ipc } from "../lib/ipc";
 import { agentLabel, confidenceLabel, patchStatusLabel, providerLabel } from "../lib/labels";
 import type { AgentReport } from "../types/generated/AgentReport";
+import type { ClaimCheck } from "../types/generated/ClaimCheck";
 import type { Concern } from "../types/generated/Concern";
 import type { Confidence } from "../types/generated/Confidence";
 import type { Diagnosis } from "../types/generated/Diagnosis";
@@ -34,6 +35,12 @@ export function Report({ diagnosis: d }: { diagnosis: Diagnosis }) {
             <p className="text-sm text-ink-2 tabular-nums">
               {formatDateTime(d.createdAt)} · {providerLabel[d.provider]} · <span className="mono">{d.model}</span>
             </p>
+            {d.answeredBy && (
+              <p className="text-sm text-ink-2">
+                <span className="mono">{d.answeredBy}</span> {t("answered, because the chosen model declined. It is of the same model family and went through the same checks")}
+              </p>
+            )}
+            <EvidenceSummary checks={d.checks} />
           </div>
           <div className="no-print">
             <ConfirmButton label={t("Delete report")} question={t("Delete for good?")} confirm={t("Delete")} onConfirm={() => deleteHistory(d.id)} />
@@ -44,7 +51,7 @@ export function Report({ diagnosis: d }: { diagnosis: Diagnosis }) {
           <RedactedText text={d.output.report.summary} />
         </p>
       </header>
-      <Findings output={d.output} />
+      <Findings output={d.output} checks={d.checks} />
       {d.graph && (
         <Section title={t("System diagram")} meta={t("Components: {components} · Connections: {connections}", { components: d.graph.nodes.length, connections: d.graph.edges.length })}>
           <ArchGraphView graph={d.graph} />
@@ -118,7 +125,34 @@ function Export({ diagnosis: d }: { diagnosis: Diagnosis }) {
   );
 }
 
-function Findings({ output }: { output: AgentReport }) {
+function EvidenceSummary({ checks }: { checks: ClaimCheck[] }) {
+  if (checks.length === 0) return null;
+  const passed = checks.filter((c) => c.problems.length === 0).length;
+  return (
+    <p className={`text-sm ${passed === checks.length ? "text-ink-2" : "font-semibold text-high"}`}>
+      {t("Claims whose evidence the app found: {passed} of {total}", { passed, total: checks.length })}
+    </p>
+  );
+}
+
+/** The same test for every model, so a weaker answer shows itself. */
+function Unconfirmed({ check }: { check: ClaimCheck | undefined }) {
+  if (!check || check.problems.length === 0) return null;
+  return (
+    <div className="max-w-[78ch] border-l-4 border-warn-line bg-warn-bg px-4 py-2 text-sm">
+      <p className="font-semibold">{t("Not confirmed by the evidence")}</p>
+      <ul className="list-inside list-disc">
+        {check.problems.map((p, i) => (
+          <li key={i} className="wrap-anywhere">
+            <RedactedText text={t(p)} />
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function Findings({ output, checks }: { output: AgentReport; checks: ClaimCheck[] }) {
   switch (output.agent) {
     case "bugTriage":
       return (
@@ -128,7 +162,7 @@ function Findings({ output }: { output: AgentReport }) {
           ) : (
             <ol>
               {output.report.rootCauses.map((c, i) => (
-                <Cause key={i} cause={c} rank={i + 1} />
+                <Cause key={i} cause={c} rank={i + 1} check={checks[i]} />
               ))}
             </ol>
           )}
@@ -137,14 +171,14 @@ function Findings({ output }: { output: AgentReport }) {
     case "architecture":
       return (
         <>
-          <Concerns title="Bottlenecks" none={t("No bottlenecks found in this data")} items={output.report.bottlenecks} />
-          <Concerns title="Single points of failure" none={t("No single points of failure found in this data")} items={output.report.singlePointsOfFailure} />
+          <Concerns title="Bottlenecks" none={t("No bottlenecks found in this data")} items={output.report.bottlenecks} checks={checks} />
+          <Concerns title="Single points of failure" none={t("No single points of failure found in this data")} items={output.report.singlePointsOfFailure} checks={checks.slice(output.report.bottlenecks.length)} />
         </>
       );
     case "security":
       return (
         <Section title={t("Risks")} meta={tn(output.report.issues.length, "{count} risk, worst first", "{count} risks, worst first")}>
-          {output.report.issues.length === 0 ? <Empty title={t("AI found no risks in this data")} /> : output.report.issues.map((issue, i) => <Issue key={i} issue={issue} />)}
+          {output.report.issues.length === 0 ? <Empty title={t("AI found no risks in this data")} /> : output.report.issues.map((issue, i) => <Issue key={i} issue={issue} check={checks[i]} />)}
         </Section>
       );
   }
@@ -171,7 +205,7 @@ function ConfidenceTag({ confidence }: { confidence: Confidence }) {
   );
 }
 
-function Cause({ cause: c, rank }: { cause: RootCause; rank: number }) {
+function Cause({ cause: c, rank, check }: { cause: RootCause; rank: number; check: ClaimCheck | undefined }) {
   return (
     <li className="grid grid-cols-[28px_minmax(0,1fr)] border-b border-line py-4 first:pt-1">
       <span className="text-lg font-semibold text-ink-3 tabular-nums">{rank}</span>
@@ -183,6 +217,7 @@ function Cause({ cause: c, rank }: { cause: RootCause; rank: number }) {
           <ConfidenceTag confidence={c.confidence} />
         </div>
         <Prose>{c.explanation}</Prose>
+        <Unconfirmed check={check} />
         {c.locations.length > 0 && (
           <Labelled label={t("Where in the code")}>
             <ul className="space-y-1 text-sm">
@@ -197,17 +232,7 @@ function Cause({ cause: c, rank }: { cause: RootCause; rank: number }) {
             </ul>
           </Labelled>
         )}
-        {c.evidence.length > 0 && (
-          <Labelled label={t("Evidence")}>
-            <ul className="space-y-1.5">
-              {c.evidence.map((e, i) => (
-                <li key={i} className="code">
-                  <RedactedText text={e} />
-                </li>
-              ))}
-            </ul>
-          </Labelled>
-        )}
+        <Quotes quotes={c.evidence} />
         {c.suspectCommit && (
           <p className="text-sm">
             <span className="text-ink-3">{t("Suspect commit")} </span>
@@ -216,6 +241,21 @@ function Cause({ cause: c, rank }: { cause: RootCause; rank: number }) {
         )}
       </div>
     </li>
+  );
+}
+
+function Quotes({ quotes }: { quotes: string[] }) {
+  if (quotes.length === 0) return null;
+  return (
+    <Labelled label={t("Evidence")}>
+      <ul className="space-y-1.5">
+        {quotes.map((q, i) => (
+          <li key={i} className="code">
+            <RedactedText text={q} />
+          </li>
+        ))}
+      </ul>
+    </Labelled>
   );
 }
 
@@ -253,14 +293,16 @@ function Advice({ children }: { children: string }) {
   );
 }
 
-function Concerns({ title, none, items }: { title: string; none: string; items: Concern[] }) {
+function Concerns({ title, none, items, checks }: { title: string; none: string; items: Concern[]; checks: ClaimCheck[] }) {
   return (
     <Section title={title} meta={items.length > 0 ? tn(items.length, "{count} item", "{count} items") : undefined}>
       {items.length === 0 && <p className="text-sm text-ink-2">{none}</p>}
       {items.map((c, i) => (
         <Row key={i} severity={c.severity} title={c.title}>
           <Prose>{c.explanation}</Prose>
+          <Unconfirmed check={checks[i]} />
           {c.components.length > 0 && <p className="mono text-ink-2">{c.components.join(", ")}</p>}
+          <Quotes quotes={c.evidence} />
           <Advice>{c.recommendation}</Advice>
         </Row>
       ))}
@@ -268,15 +310,12 @@ function Concerns({ title, none, items }: { title: string; none: string; items: 
   );
 }
 
-function Issue({ issue }: { issue: SecurityIssue }) {
+function Issue({ issue, check }: { issue: SecurityIssue; check: ClaimCheck | undefined }) {
   return (
     <Row severity={issue.severity} title={issue.title}>
       <Prose>{issue.explanation}</Prose>
-      {issue.evidence && (
-        <p className="code">
-          <RedactedText text={issue.evidence} />
-        </p>
-      )}
+      <Unconfirmed check={check} />
+      <Quotes quotes={issue.evidence} />
       <Advice>{issue.remediation}</Advice>
     </Row>
   );
@@ -335,7 +374,7 @@ function Patch({ patch: p, edit }: { patch: PatchFile; edit: ProposedEdit | unde
           {!p.diff && edit && <RawEdit edit={edit} />}
         </div>
       )}
-      {!applies && p.diff && <DiffView diff={p.diff} label={t("Diff of {file} with secrets redacted", { file: p.file })} />}
+      {!applies && p.diff && <DiffView diff={p.diff} label={p.status === "touchesRedacted" ? t("Diff of {file} with secrets redacted", { file: p.file }) : t("Diff of {file}", { file: p.file })} />}
     </section>
   );
 }

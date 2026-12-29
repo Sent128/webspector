@@ -18,13 +18,13 @@ macro_rules! wire {
 }
 
 macro_rules! wire_enum {
-    ($($(#[$meta:meta])* pub enum $name:ident { $($variant:ident),* $(,)? })*) => { $(
+    ($($(#[$meta:meta])* pub enum $name:ident { $($(#[$note:meta])* $variant:ident),* $(,)? })*) => { $(
         $(#[$meta])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS, JsonSchema)]
         #[serde(rename_all = "camelCase")]
         #[schemars(inline)]
         #[ts(export)]
-        pub enum $name { $($variant),* }
+        pub enum $name { $($(#[$note])* $variant),* }
         impl $name { pub const ALL: &'static [$name] = &[$($name::$variant),*]; }
     )* };
 }
@@ -45,6 +45,15 @@ wire_enum! {
         Cookie, Email, Phone, InternalIp, NationalId, CreditCard, Custom
     }
     pub enum ProviderKind { Ollama, OpenAiCompatible, Anthropic, OpenAi, Gemini }
+    /// What a provider outside the local network may do with the data it receives.
+    pub enum RetentionChoice {
+        /// Send nothing.
+        Refuse,
+        /// The user's account has an agreement that the provider keeps nothing.
+        ZeroRetention,
+        /// The provider may keep it as its public policy says.
+        Accept
+    }
     pub enum AgentKind { Architecture, BugTriage, Security }
     pub enum Confidence { High, Medium, Low }
     pub enum Language { English, Thai }
@@ -57,7 +66,7 @@ wire_enum! {
         GitHub, GitLab
     }
     /// Why a proposed edit is, or is not, an applicable patch.
-    pub enum PatchStatus { Applies, SearchNotFound, Ambiguous, TouchesRedacted, FileMissing, Unreadable, OutsideWorkspace }
+    pub enum PatchStatus { Applies, BreaksFile, SearchNotFound, Ambiguous, TouchesRedacted, FileMissing, Unreadable, OutsideWorkspace }
 }
 
 // ---------------------------------------------------------------- findings
@@ -292,6 +301,14 @@ wire! {
     pub struct RedactionCount { pub kind: RedactionKind, pub count: u32 }
     pub struct RedactionPreview { pub text: String, pub redactions: Vec<RedactionCount> }
     pub struct CustomRule { pub name: String, pub pattern: String }
+    /// Where the chosen model runs, and what happens to the data there.
+    pub struct Destination {
+        pub address: String,
+        pub is_local: bool,
+        pub retention: Message,
+        /// Why the app will not send there with the current settings.
+        pub blocked: Option<Message>,
+    }
     /// Exactly what will be sent. `run_diagnosis` takes only this id, so the text cannot change
     /// between preview and send.
     pub struct PayloadPreview {
@@ -299,8 +316,7 @@ wire! {
         pub agent: AgentKind,
         pub provider: ProviderKind,
         pub model: String,
-        pub destination: String,
-        pub is_local: bool,
+        pub destination: Destination,
         pub system: String,
         pub user: String,
         pub redactions: Vec<RedactionCount>,
@@ -327,6 +343,8 @@ ai_output! {
         pub explanation: String,
         /// Names of the graph components involved.
         pub components: Vec<String>,
+        /// Lines copied exactly from the evidence that support this.
+        pub evidence: Vec<String>,
         pub recommendation: String,
         pub severity: Severity,
     }
@@ -352,7 +370,7 @@ ai_output! {
         pub title: String,
         pub explanation: String,
         pub confidence: Confidence,
-        /// Quotes from the supplied logs, code or commits.
+        /// Lines copied exactly from the supplied logs, code or commits.
         pub evidence: Vec<String>,
         pub locations: Vec<CodeRef>,
         /// Commit id that likely introduced it, or an empty string.
@@ -379,7 +397,8 @@ ai_output! {
         pub severity: Severity,
         pub title: String,
         pub explanation: String,
-        pub evidence: String,
+        /// Lines copied exactly from the evidence that support this.
+        pub evidence: Vec<String>,
         pub remediation: String,
     }
     pub struct SecurityReport {
@@ -404,16 +423,22 @@ wire! {
         pub file: String,
         pub rationale: String,
         pub status: PatchStatus,
-        /// Unified diff against the file on disk. With `touchesRedacted` it is redacted for reading
-        /// and will not apply. Empty for every other failed status.
+        /// Unified diff against the file on disk. With `breaksFile` it is only for reading, and with
+        /// `touchesRedacted` it is redacted and will not apply. Empty for every other failed status.
         pub diff: String,
     }
+    /// The same test for every model: does the evidence a claim names really exist?
+    pub struct ClaimCheck { pub problems: Vec<Message> }
     pub struct Diagnosis {
         pub id: String,
         pub created_at: DateTime<Utc>,
         pub provider: ProviderKind,
         pub model: String,
+        /// The model that took over because the chosen one declined.
+        pub answered_by: Option<String>,
         pub output: AgentReport,
+        /// One for each claim in `output`, in the order it lists them.
+        pub checks: Vec<ClaimCheck>,
         /// Config and trace graph merged with the edges the model inferred.
         pub graph: Option<ArchGraph>,
         pub patches: Vec<PatchFile>,
@@ -439,6 +464,7 @@ wire! {
     pub struct Settings {
         pub provider: ProviderKind,
         pub models: ModelChoices,
+        pub retention: RetentionChoices,
         pub ollama_url: String,
         pub open_ai_compatible_url: String,
         /// Blocks every non-local connection in the Rust core.
@@ -457,6 +483,16 @@ wire! {
         pub gemini: String,
         /// Ollama model for code search. Empty means keyword search only.
         pub embedding: String,
+    }
+    #[serde(default)]
+    pub struct RetentionChoices {
+        /// For a server outside the local network.
+        pub ollama: RetentionChoice,
+        /// For a server outside the local network.
+        pub open_ai_compatible: RetentionChoice,
+        pub anthropic: RetentionChoice,
+        pub open_ai: RetentionChoice,
+        pub gemini: RetentionChoice,
     }
     pub struct SecretStatus { pub slot: SecretSlot, pub present: bool }
     pub struct TokenCheck {
@@ -477,15 +513,43 @@ wire! {
     pub struct Stored<T> { pub id: String, pub value: T }
 }
 
+impl ArchGraph {
+    /// By the id or label a model may have used.
+    pub fn node(&self, name: &str) -> Option<&ArchNode> {
+        let name = name.trim().to_lowercase();
+        self.nodes.iter().find(|n| n.id.to_lowercase() == name || n.label.to_lowercase() == name)
+    }
+}
+
 impl Default for ModelChoices {
     fn default() -> Self {
         Self {
             ollama: String::new(),
             open_ai_compatible: String::new(),
-            anthropic: "claude-opus-5-6".into(),
+            // The newest Opus that also runs on accounts with zero data retention.
+            anthropic: "claude-opus-5-5".into(),
             open_ai: String::new(),
             gemini: String::new(),
             embedding: String::new(),
+        }
+    }
+}
+
+impl Default for RetentionChoices {
+    fn default() -> Self {
+        let refuse = RetentionChoice::Refuse;
+        Self { ollama: refuse, open_ai_compatible: refuse, anthropic: refuse, open_ai: refuse, gemini: refuse }
+    }
+}
+
+impl RetentionChoices {
+    pub fn of(&self, kind: ProviderKind) -> RetentionChoice {
+        match kind {
+            ProviderKind::Ollama => self.ollama,
+            ProviderKind::OpenAiCompatible => self.open_ai_compatible,
+            ProviderKind::Anthropic => self.anthropic,
+            ProviderKind::OpenAi => self.open_ai,
+            ProviderKind::Gemini => self.gemini,
         }
     }
 }
@@ -495,6 +559,7 @@ impl Default for Settings {
         Self {
             provider: ProviderKind::Ollama,
             models: ModelChoices::default(),
+            retention: RetentionChoices::default(),
             ollama_url: "http://127.0.0.1:11434".into(),
             open_ai_compatible_url: "http://127.0.0.1:1234/v1".into(),
             offline: false,

@@ -6,7 +6,7 @@ import { formatElapsed } from "../lib/format";
 import { LANGUAGES, t } from "../lib/i18n";
 import { providerLabel } from "../lib/labels";
 import { PAGES } from "../lib/nav";
-import { configuredHost, isCloud, readiness } from "../lib/provider";
+import { configuredHost, hostOf, isCloud, readiness } from "../lib/provider";
 
 export function Sidebar() {
   const { page, go, diagnose } = useApp();
@@ -50,10 +50,19 @@ function RunningClock({ startedAt }: { startedAt: number }) {
 
 /** Always on screen, so nobody has to open settings to know where data would go. */
 function Destination() {
-  const { settings, secrets, active, go } = useApp();
-  const ready = readiness(settings, secrets.status === "ready" ? secrets.data : null);
+  const { settings, secrets, destination, active, go } = useApp();
   const model = settings.models[settings.provider];
-  const problem = { ready: null, noModel: t("No model chosen"), offline: t("Blocked by offline mode"), missingKey: t("No API key") }[ready.kind];
+  const problem = {
+    ready: null,
+    noModel: t("No model chosen"),
+    offline: t("Blocked by offline mode"),
+    missingKey: t("No API key"),
+    retention: t("Not allowed to keep data"),
+  }[readiness(settings, secrets, destination).kind];
+  // Ollama on this computer can forward a model to its cloud.
+  const place = destination.status === "ready" ? destination.data : null;
+  const leaves = isCloud(settings.provider) || place?.isLocal === false;
+  const host = place && !place.isLocal ? hostOf(place.address) : configuredHost(settings);
   return (
     <div className="border-t border-line py-3 text-xs">
       <button type="button" onClick={() => go({ page: "workspace" })} className="block w-full px-5 py-1.5 text-left -outline-offset-2 hover:bg-bg">
@@ -63,9 +72,9 @@ function Destination() {
       <button type="button" onClick={() => go({ page: "settings", section: "ai" })} className="block w-full px-5 py-1.5 text-left -outline-offset-2 hover:bg-bg">
         <span className="block text-ink-3">{t("AI destination")}</span>
         <span className="block truncate font-medium">
-          {isCloud(settings.provider) ? `Cloud · ${providerLabel[settings.provider]}` : providerLabel[settings.provider]}
+          {leaves ? `Cloud · ${providerLabel[settings.provider]}` : providerLabel[settings.provider]}
         </span>
-        {!isCloud(settings.provider) && <span className="mono block truncate text-xs text-ink-2">{configuredHost(settings)}</span>}
+        {!isCloud(settings.provider) && <span className="mono block truncate text-xs text-ink-2">{host}</span>}
         {problem ? <span className="block font-medium text-high">{problem}</span> : <span className="mono block truncate text-xs text-ink-2">{model}</span>}
       </button>
       <button type="button" onClick={() => go({ page: "settings", section: "privacy" })} className="block w-full px-5 py-1.5 text-left -outline-offset-2 hover:bg-bg">

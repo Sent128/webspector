@@ -235,8 +235,8 @@ function GroupPicker({ pick, onChange }: { pick: LogPick; onChange: (fingerprint
 }
 
 function ProviderWarning() {
-  const { settings, secrets, go } = useApp();
-  const ready = readiness(settings, secrets.status === "ready" ? secrets.data : null);
+  const { settings, secrets, destination, go } = useApp();
+  const ready = readiness(settings, secrets, destination);
   const name = providerLabel[settings.provider];
   switch (ready.kind) {
     case "ready":
@@ -250,7 +250,7 @@ function ProviderWarning() {
     case "offline":
       return (
         <Notice tone="warn" title={t("{provider} does not work in offline mode", { provider: name })} action={<Button small onClick={() => go({ page: "settings", section: "ai" })}>{t("Change AI")}</Button>}>
-          {t("Use Ollama on this computer, or turn offline mode off")}
+          {t("Use a model that runs on this computer, or turn offline mode off")}
         </Notice>
       );
     case "missingKey":
@@ -259,13 +259,20 @@ function ProviderWarning() {
           {t("You can build and check the payload, but cannot send it until there is a key")}
         </Notice>
       );
+    case "retention":
+      return (
+        <Notice tone="warn" title={t("Your settings do not allow {provider} to keep data", { provider: name })} action={<Button small onClick={() => go({ page: "settings", section: "ai" })}>{t("Choose what to allow")}</Button>}>
+          {t("You can build and check the payload, but cannot send it until you allow this")}
+        </Notice>
+      );
   }
 }
 
 type Part = "user" | "system";
 
 function Preview({ payload, notice }: { payload: PayloadPreview; notice: SendNotice | null }) {
-  const { dispatchDiagnose, sendDiagnosis, settings } = useApp();
+  const { dispatchDiagnose, sendDiagnosis, settings, go } = useApp();
+  const { address, isLocal, retention, blocked } = payload.destination;
   const [part, setPart] = useState<Part>("user");
   const text = useRef<HTMLPreElement>(null);
   return (
@@ -277,20 +284,28 @@ function Preview({ payload, notice }: { payload: PayloadPreview; notice: SendNot
       )}
       {notice?.kind === "failed" && <ErrorNotice error={notice.error} />}
 
-      <div className={`flex flex-wrap items-center justify-between gap-5 border-2 px-5 py-4 ${payload.isLocal ? "border-accent bg-accent-soft" : "border-warn-line bg-warn-bg"}`}>
+      <div className={`flex flex-wrap items-center justify-between gap-5 border-2 px-5 py-4 ${isLocal ? "border-accent bg-accent-soft" : "border-warn-line bg-warn-bg"}`}>
         <div className="min-w-0">
           <p className="text-lg font-semibold">
-            {payload.isLocal ? t("Local: the data stays on this computer or the internal network") : t("Cloud: the data below will leave this computer for {provider}", { provider: providerLabel[payload.provider] })}
+            {isLocal ? t("Local: the data stays on this computer or the internal network") : t("Cloud: the data below will leave this computer for {provider}", { provider: providerLabel[payload.provider] })}
           </p>
           <p className="text-sm">
-            {t("It goes to")} <span className="mono font-semibold wrap-anywhere">{payload.destination}</span>
+            {t("It goes to")} <span className="mono font-semibold wrap-anywhere">{address}</span>
           </p>
+          <p className="max-w-[78ch] text-sm">{t(retention)}</p>
+          {blocked && <p className="max-w-[78ch] pt-1 text-sm font-semibold text-high">{t(blocked)}</p>}
         </div>
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => dispatchDiagnose({ type: "back" })}>{t("Back to edit")}</Button>
-          <Button variant="primary" onClick={sendDiagnosis}>
-            {payload.isLocal ? t("Send to the AI on this network") : t("Send to the cloud")}
-          </Button>
+          {blocked ? (
+            <Button variant="primary" onClick={() => go({ page: "settings", section: "ai" })}>
+              {t("Go to AI settings")}
+            </Button>
+          ) : (
+            <Button variant="primary" onClick={sendDiagnosis}>
+              {isLocal ? t("Send to the AI on this network") : t("Send to the cloud")}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -384,7 +399,7 @@ function Running({ payload, startedAt, cancelling }: { payload: PayloadPreview; 
       <Facts
         rows={[
           [t("Task"), t(agentLabel[payload.agent].name)],
-          [t("Destination"), <span className="mono">{payload.destination}</span>],
+          [t("Destination"), <span className="mono">{payload.destination.address}</span>],
           ["Model", <span className="mono">{payload.model}</span>],
           [t("Sent"), t("About {tokens} tokens", { tokens: formatCount(payload.estimatedTokens) })],
         ]}

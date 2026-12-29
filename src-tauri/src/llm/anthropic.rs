@@ -1,5 +1,6 @@
 use anthropic::types::beta::messages::{
-    BetaFallbacksParam, BetaJsonOutputFormat, BetaMessageParam, BetaOutputConfig, BetaStopReason, MessageCreateParams,
+    BetaEffortLevel, BetaFallbackParam, BetaJsonOutputFormat, BetaMessageParam, BetaOutputConfig, BetaStopReason,
+    BetaThinkingConfigAdaptive, MessageCreateParams,
 };
 use anthropic::types::models::ModelListParams;
 use anthropic::{ApiErrorKind, CallError, Client};
@@ -10,11 +11,18 @@ use crate::error::{AppError, Result};
 /// Streaming carries this much without hitting an HTTP timeout.
 const MAX_TOKENS: u32 = 64_000;
 
-/// Security evidence can trip a safety classifier. These models let the API retry a declined
-/// request on another Claude model by itself; the others reject the parameter.
-fn supports_fallback(model: &str) -> bool {
-    ["claude-opus-5", "claude-sonnet-5-5", "claude-sonnet-5-6", "claude-fable-5-1", "claude-fable-5-2"]
-        .iter().any(|m| model.starts_with(m))
+/// Security evidence can trip a safety classifier. The API then retries on these, which are always
+/// of the same model family, so a report never comes from a weaker class of model. A family without
+/// an earlier member the API accepts has none, and a declined request stays declined.
+fn fallbacks(model: &str) -> &'static [&'static str] {
+    match model {
+        "claude-opus-5-6" => &["claude-opus-5-5", "claude-opus-5"],
+        "claude-opus-5-5" => &["claude-opus-5", "claude-opus-4-8"],
+        "claude-sonnet-5-6" => &["claude-sonnet-5-5", "claude-sonnet-5"],
+        "claude-sonnet-5-5" => &["claude-sonnet-5"],
+        "claude-fable-5-2" => &["claude-fable-5-1"],
+        _ => &[],
+    }
 }
 
 fn client(target: &Target, key: &str) -> Result<Client> {
@@ -27,13 +35,18 @@ fn client(target: &Target, key: &str) -> Result<Client> {
 }
 
 pub async fn complete(target: &Target, key: &str, request: Request<'_>) -> Result<Reply> {
-    // Effort is left at each model's default because some selectable models reject the field.
+    let mut format = BetaOutputConfig::new().format(BetaJsonOutputFormat::new(request.schema.clone()));
     let mut params = MessageCreateParams::new(target.model.as_str(), [BetaMessageParam::user(request.user.as_str())], MAX_TOKENS.into())
-        .system(request.system.as_str())
-        .output_config(BetaOutputConfig::new().format(BetaJsonOutputFormat::new(request.schema.clone())));
-    if supports_fallback(&target.model) {
-        params = params.add_beta("server-side-fallback-2026-07-01").fallbacks(BetaFallbacksParam::Default);
+        .system(request.system.as_str());
+    let fallbacks = fallbacks(&target.model);
+    if !fallbacks.is_empty() {
+        // Defaults differ between these models, so both are set and whichever answers thinks as hard.
+        // Other models may reject the fields.
+        format = format.effort(BetaEffortLevel::High);
+        params = params.thinking(BetaThinkingConfigAdaptive::new()).add_beta("server-side-fallback-2026-07-01")
+            .fallbacks(fallbacks.iter().map(|m| BetaFallbackParam::new(*m)).collect::<Vec<_>>());
     }
+    let params = params.output_config(format);
     let stream = client(target, key)?.beta().messages().create_stream(params).accumulate().await.map_err(call_error)?;
     let message = stream.final_message().await.map_err(|e| AppError::Upstream(tr!("The stream from Anthropic broke off: {error}", error = e)))?;
     match message.stop_reason {
@@ -43,6 +56,7 @@ pub async fn complete(target: &Target, key: &str, request: Request<'_>) -> Resul
         _ => {}
     }
     Ok(Reply {
+        answered_by: fallbacks.iter().find(|m| **m == message.model.as_str()).map(ToString::to_string),
         text: message.text(),
         input_tokens: u32::try_from(message.usage.input_tokens).unwrap_or(0),
         output_tokens: u32::try_from(message.usage.output_tokens).unwrap_or(0),

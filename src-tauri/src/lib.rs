@@ -21,7 +21,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|tauri| {
-            let secrets = Arc::new(storage::Keychain { service: "app.webspector.desktop" });
+            let secrets = Arc::new(storage::Keychain { service: "io.github.sent128.webspector" });
             tauri.manage(app::App::open(&tauri.path().app_data_dir()?, secrets)?);
             Ok(())
         })

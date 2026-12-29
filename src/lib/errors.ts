@@ -16,6 +16,11 @@ export const nextStep: Record<AppError["kind"], NextStep> = {
     hint: msg("Nothing left this computer. To connect, turn offline mode off first"),
     link: { label: msg("Go to offline mode settings"), route: { page: "settings", section: "privacy" } },
   },
+  retentionBlocked: {
+    title: msg("Your settings do not allow this provider to keep data"),
+    hint: msg("Nothing was sent. Choose what the provider may do with your data, or use a model on this computer"),
+    link: { label: msg("Go to AI settings"), route: { page: "settings", section: "ai" } },
+  },
   circuitOpen: {
     title: msg("Requests to this host are paused for now"),
     hint: msg("The host failed several times in a row, so the app stopped to avoid adding load on production. Wait a moment, then try again"),

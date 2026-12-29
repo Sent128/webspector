@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -47,8 +48,18 @@ fn shop_repo() -> TempDir {
     dir
 }
 
+async fn runs_here(model: &MockServer) { show(model, json!({"details": {}})).await; }
+
+/// Later answers win over earlier ones.
+async fn show(model: &MockServer, answer: Value) {
+    static NEWEST: AtomicU8 = AtomicU8::new(200);
+    Mock::given(method("POST")).and(path("/api/show")).respond_with(ResponseTemplate::new(200).set_body_json(answer))
+        .with_priority(NEWEST.fetch_sub(1, Ordering::Relaxed)).mount(model).await;
+}
+
 async fn bench(answer: Value) -> Bench {
     let model = MockServer::start().await;
+    runs_here(&model).await;
     Mock::given(method("POST")).and(path("/api/embed")).respond_with(|r: &Request| {
         let body: Value = r.body_json().unwrap();
         let vectors: Vec<_> = body["input"].as_array().unwrap().iter()
@@ -84,7 +95,7 @@ fn assert_clean(what: &str, text: &str) {
 fn bug_answer() -> Value {
     json!({
         "summary": "guest orders crash",
-        "rootCauses": [{"title": "customer is null", "explanation": "x", "confidence": "high", "evidence": [], "locations": [{"file": "/app/src/orders.js", "line": 14, "why": "destructures null"}], "suspectCommit": ""}],
+        "rootCauses": [{"title": "customer is null", "explanation": "x", "confidence": "high", "evidence": ["const { name, email } = order.customer;"], "locations": [{"file": "/app/src/orders.js", "line": 14, "why": "destructures null"}], "suspectCommit": ""}],
         "edits": [{"file": "/app/src/orders.js", "search": "  const { name, email } = order.customer;", "replace": "  if (!order.customer) return null;\n  const { name, email } = order.customer;", "rationale": "guest checkout has no customer"}],
         "verification": ["GET a guest order"]
     })
@@ -110,7 +121,7 @@ async fn a_production_log_becomes_an_applicable_patch() {
     let preview = b.app.prepare_diagnosis(DiagnosisRequest {
         workspace_id: Some(ws.id.clone()), log_ids: vec![logs.id.clone()], fingerprints: vec![crash.fingerprint.clone()], ..request(AgentKind::BugTriage)
     }).await.unwrap();
-    assert!(preview.is_local);
+    assert!(preview.destination.is_local && preview.destination.blocked.is_none());
     assert!(chats(&b).await.is_empty(), "preview must not send anything");
     assert!(preview.user.contains("const { name, email } = order.customer;"), "source at the crash site");
     assert!(preview.user.contains("show receipt address on orders") && preview.user.contains("+    receiptTo: receiptAddress(order),"), "the commit that introduced it");
@@ -121,6 +132,7 @@ async fn a_production_log_becomes_an_applicable_patch() {
     assert_eq!(sent[0]["messages"][0]["content"], preview.system);
     assert_eq!(sent[0]["messages"][1]["content"], preview.user, "what was sent is what was shown");
 
+    assert_eq!(diagnosis.checks, [ClaimCheck { problems: vec![] }], "the quote and the place are real");
     assert_eq!(diagnosis.patches.len(), 1);
     assert_eq!(diagnosis.patches[0].status, PatchStatus::Applies);
     let before = std::fs::read_to_string(b.shop.path().join("src/orders.js")).unwrap();
@@ -155,7 +167,7 @@ async fn planted_secrets_reach_neither_the_model_nor_the_disk() {
 #[tokio::test(flavor = "multi_thread")]
 async fn architecture_shows_the_components_and_the_edges_the_model_adds() {
     let b = bench(json!({
-        "summary": "a shop", "bottlenecks": [], "singlePointsOfFailure": [{"title": "one postgres", "explanation": "x", "components": ["postgres"], "recommendation": "replica", "severity": "high"}],
+        "summary": "a shop", "bottlenecks": [], "singlePointsOfFailure": [{"title": "one postgres", "explanation": "x", "components": ["postgres", "ghost"], "evidence": ["image: postgres:15"], "recommendation": "replica", "severity": "high"}],
         "inferredEdges": [{"from": "nginx", "to": "redis", "label": "made up"}, {"from": "nginx", "to": "ghost", "label": "unknown"}]
     })).await;
     let ws = b.app.open_workspace(b.shop.path()).await.unwrap();
@@ -169,15 +181,24 @@ async fn architecture_shows_the_components_and_the_edges_the_model_adds() {
     assert!(has("web", "postgres", EdgeOrigin::Config) && has("nginx", "web", EdgeOrigin::Config), "{:?}", graph.edges);
     assert!(has("nginx", "redis", EdgeOrigin::Ai) && !graph.nodes.iter().any(|n| n.id == "ghost"));
 
+    let [claim] = d.checks.as_slice() else { panic!("{:?}", d.checks) };
+    assert!(claim.problems.iter().all(|p| p.to_string().ends_with(": ghost")) && claim.problems.len() == 1, "{claim:?}");
+
     let file = b.data.path().join("r.md");
     b.app.export_diagnosis(&d.id, ExportFormat::Markdown, &file).unwrap();
     let md = std::fs::read_to_string(&file).unwrap();
-    assert!(md.contains("```mermaid") && md.contains("one postgres"), "{md}");
+    assert!(md.contains("```mermaid") && md.contains("one postgres") && md.contains("not in the system diagram: ghost"), "{md}");
+    let mut settings = b.app.settings().unwrap();
+    settings.language = Language::Thai;
+    b.app.save_settings(settings).unwrap();
+    b.app.export_diagnosis(&d.id, ExportFormat::Markdown, &file).unwrap();
+    let md = std::fs::read_to_string(&file).unwrap();
+    assert!(md.contains("สรุป") && !md.contains("Summary") && md.contains("one postgres"), "an old report can be exported in the other language\n{md}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_web_scan_feeds_the_security_agent() {
-    let b = bench(json!({"summary": "s", "issues": [{"severity": "medium", "title": "no CSP", "explanation": "", "evidence": "", "remediation": ""}], "edits": []})).await;
+    let b = bench(json!({"summary": "s", "issues": [{"severity": "medium", "title": "no CSP", "explanation": "", "evidence": [], "remediation": ""}], "edits": []})).await;
     let site = MockServer::start().await;
     Mock::given(method("GET")).respond_with(ResponseTemplate::new(200).insert_header("set-cookie", "session=N0tARealPassw0rd; Path=/").insert_header("server", "nginx/1.25.1")).mount(&site).await;
     let scan = b.app.scan_web(&site.uri()).await.unwrap();
@@ -195,6 +216,7 @@ async fn a_web_scan_feeds_the_security_agent() {
 async fn cancelling_stops_the_wait_and_the_payload_can_be_sent_again() {
     let b = bench(bug_answer()).await;
     b.model.reset().await;
+    runs_here(&b.model).await;
     Mock::given(path("/api/chat")).respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(30))).up_to_n_times(1).mount(&b.model).await;
     Mock::given(path("/api/chat")).respond_with(ResponseTemplate::new(200).set_body_json(json!({"message": {"content": bug_answer().to_string()}, "done_reason": "stop"}))).mount(&b.model).await;
     let preview = b.app.prepare_diagnosis(DiagnosisRequest { note: Some("ระบบช้า".into()), ..request(AgentKind::BugTriage) }).await.unwrap();
@@ -229,6 +251,42 @@ async fn offline_mode_blocks_the_cloud_but_local_work_goes_on() {
     b.app.save_settings(settings).unwrap();
     let preview = b.app.prepare_diagnosis(ask).await.unwrap();
     b.app.run_diagnosis(&preview.id).await.expect("a local model works offline");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cloud_may_get_the_payload_only_after_the_user_allows_it_to_keep_data() {
+    let b = bench(bug_answer()).await;
+    b.app.set_secret(SecretSlot::Anthropic, "k").unwrap();
+    let mut settings = b.app.settings().unwrap();
+    settings.provider = ProviderKind::Anthropic;
+    b.app.save_settings(settings).unwrap();
+    let preview = b.app.prepare_diagnosis(DiagnosisRequest { note: Some("ระบบช้า".into()), ..request(AgentKind::BugTriage) }).await.unwrap();
+    assert!(!preview.destination.is_local && preview.destination.blocked.is_some(), "{:?}", preview.destination);
+    assert!(matches!(b.app.run_diagnosis(&preview.id).await, Err(AppError::RetentionBlocked(_))));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ollama_cloud_model_counts_as_leaving_the_computer() {
+    let b = bench(bug_answer()).await;
+    let mut settings = b.app.settings().unwrap();
+    settings.models.embedding = "fake-embed".into();
+    b.app.save_settings(settings.clone()).unwrap();
+    let ws = b.app.open_workspace(b.shop.path()).await.unwrap();
+    let ask = DiagnosisRequest { note: Some("ระบบช้า".into()), ..request(AgentKind::BugTriage) };
+    let local = b.app.prepare_diagnosis(ask.clone()).await.unwrap();
+
+    show(&b.model, json!({"remote_host": "https://ollama.com:443", "remote_model": "fake"})).await;
+    assert!(b.app.run_diagnosis(&local.id).await.is_err(), "the preview promised a local model");
+    let preview = b.app.prepare_diagnosis(ask.clone()).await.unwrap();
+    assert_eq!((preview.destination.is_local, preview.destination.address.as_str()), (false, "https://ollama.com:443"));
+    assert!(b.app.index_workspace(&ws.id).await.is_err(), "source code of the whole workspace stays here");
+
+    settings.offline = true;
+    b.app.save_settings(settings.clone()).unwrap();
+    assert!(matches!(b.app.prepare_diagnosis(ask).await, Err(AppError::OfflineBlocked(_))));
+    assert!(matches!(b.app.check_destination(&settings).await, Err(AppError::OfflineBlocked(_))));
+    let sent = b.model.received_requests().await.unwrap();
+    assert!(sent.iter().all(|r| r.url.path() == "/api/show"), "{:?}", sent.iter().map(|r| r.url.path()).collect::<Vec<_>>());
 }
 
 #[tokio::test(flavor = "multi_thread")]

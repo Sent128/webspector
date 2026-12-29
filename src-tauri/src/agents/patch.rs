@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path};
 
+use serde::Deserialize;
 use similar::TextDiff;
 
 use crate::collectors::workspace;
@@ -55,10 +56,28 @@ fn patch_file(root: &Path, file: &str, edits: &[&ProposedEdit], sanitizer: &Sani
         // hide it and stop calling the diff applicable.
         let mut tally = Tally::default();
         let clean = sanitizer.clean(&diff, &mut tally).as_str().to_owned();
-        let status = if tally.counts().is_empty() { PatchStatus::Applies } else { PatchStatus::TouchesRedacted };
+        let status = if !tally.counts().is_empty() {
+            PatchStatus::TouchesRedacted
+        } else if (!exists || is_well_formed(file, &old)) && !is_well_formed(file, &new) {
+            PatchStatus::BreaksFile
+        } else {
+            PatchStatus::Applies
+        };
         out.insert(0, PatchFile { file: file.into(), rationale: reasons.join("\n"), status, diff: clean });
     }
     out
+}
+
+/// Models sometimes replace one line with a whole block that repeats what follows it. The edit fits,
+/// but leaves a key twice or a bracket too many.
+fn is_well_formed(file: &str, text: &str) -> bool {
+    match Path::new(file).extension().and_then(|e| e.to_str()).unwrap_or_default() {
+        "json" => serde_json::from_str::<serde_json::Value>(text).is_ok(),
+        "yml" | "yaml" => serde_yaml_ng::Deserializer::from_str(text).all(|doc| serde_yaml_ng::Value::deserialize(doc).is_ok()),
+        "toml" => text.parse::<toml::Table>().is_ok(),
+        "md" | "txt" => true,
+        _ => ["()", "[]", "{}"].iter().all(|pair| text.matches(&pair[..1]).count() == text.matches(&pair[1..]).count()),
+    }
 }
 
 fn apply(text: &str, edit: &ProposedEdit, exists: bool) -> Result<String, PatchStatus> {

@@ -1,6 +1,7 @@
 //! The three specialist agents (spec 4.5): what each one is told, what evidence it gets, and how
 //! its answer is read back.
 
+pub mod check;
 pub mod evidence;
 pub mod patch;
 mod prompts;
@@ -41,7 +42,7 @@ pub fn schema(agent: AgentKind) -> Value {
 fn strict_schema<T: JsonSchema>() -> Value {
     fn tighten(v: &mut Value) {
         if let Value::Object(map) = v {
-            for key in ["$schema", "title", "format", "minimum"] {
+            for key in ["$schema", "title", "format", "minimum", "default"] {
                 if !map.get(key).is_some_and(Value::is_object) { map.remove(key); }
             }
             if let Some(Value::Object(props)) = map.get("properties") {
@@ -157,10 +158,7 @@ pub fn edits(report: &AgentReport) -> &[ProposedEdit] {
 /// Adds the model's edges between components we actually found. An edge naming an unknown
 /// component stays only in the report text, so the graph never shows an invented box.
 pub fn merge_inferred(mut graph: ArchGraph, report: &ArchitectureReport) -> ArchGraph {
-    let find = |name: &str| {
-        let name = name.trim().to_lowercase();
-        graph.nodes.iter().find(|n| n.id == name || n.label.to_lowercase() == name).map(|n| n.id.clone())
-    };
+    let find = |name: &str| graph.node(name).map(|n| n.id.clone());
     let extra: Vec<_> = report
         .inferred_edges
         .iter()

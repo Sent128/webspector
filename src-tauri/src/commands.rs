@@ -50,6 +50,8 @@ pub async fn check_dependencies(app: AppState<'_>, id: String) -> Result<Vec<Fin
 #[tauri::command]
 pub async fn list_models(app: AppState<'_>, provider: ProviderKind) -> Result<Vec<String>> { app.list_models(provider).await }
 #[tauri::command]
+pub async fn check_destination(app: AppState<'_>, settings: Settings) -> Result<Destination> { app.check_destination(&settings).await }
+#[tauri::command]
 pub async fn prepare_diagnosis(app: AppState<'_>, request: DiagnosisRequest) -> Result<PayloadPreview> { app.prepare_diagnosis(request).await }
 #[tauri::command]
 pub async fn run_diagnosis(app: AppState<'_>, payload_id: String) -> Result<Diagnosis> { app.run_diagnosis(&payload_id).await }
@@ -79,7 +81,7 @@ pub fn handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + 
         get_settings, save_settings, secret_status, set_secret, delete_secret, check_token, preview_redaction,
         scan_web, import_log_file, fetch_logs,
         open_workspace, fetch_remote_workspace, list_workspaces, forget_workspace, index_workspace, analyze_workspace, check_dependencies,
-        list_models, prepare_diagnosis, run_diagnosis, cancel_diagnosis,
+        list_models, check_destination, prepare_diagnosis, run_diagnosis, cancel_diagnosis,
         list_history, get_scan, get_logs, get_diagnosis, delete_history, export_diagnosis, print_page,
     ]
 }

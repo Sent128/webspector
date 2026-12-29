@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use serde_json::{Value, json};
 use url::Url;
 
@@ -21,7 +23,7 @@ pub async fn complete(target: &Target, request: Request<'_>) -> Result<Reply> {
     let reply = send_json(client(&target.base)?.post(target.url("api/chat")).json(&body)).await?;
     if reply["done_reason"] == "length" { return Err(truncated()); }
     let text = reply["message"]["content"].as_str().ok_or_else(|| AppError::Upstream(tr!("Ollama returned no text")))?;
-    Ok(Reply { text: text.into(), input_tokens: tokens(&reply["prompt_eval_count"]), output_tokens: tokens(&reply["eval_count"]) })
+    Ok(Reply { text: text.into(), input_tokens: tokens(&reply["prompt_eval_count"]), output_tokens: tokens(&reply["eval_count"]), answered_by: None })
 }
 
 pub async fn list_models(target: &Target) -> Result<Vec<String>> {
@@ -29,7 +31,22 @@ pub async fn list_models(target: &Target) -> Result<Vec<String>> {
     Ok(names(&reply["models"], "name"))
 }
 
-/// Raw source code goes in here, so callers must check that `base` is local first.
+/// Where Ollama forwards this model to. A server on this computer can also list models that run on
+/// Ollama's cloud, and only this answer tells them apart.
+pub async fn cloud_host(base: &Url, model: &str) -> Result<Option<String>> {
+    let url = format!("{}/api/show", base.as_str().trim_end_matches('/'));
+    let reply = send_json(client(base)?.post(url).timeout(Duration::from_secs(10)).json(&json!({"model": model}))).await?;
+    // Servers from before `remote_host` existed still show it in the name.
+    let named_cloud = model.ends_with(":cloud") || model.ends_with("-cloud");
+    Ok(match reply["remote_host"].as_str().filter(|h| !h.is_empty()) {
+        Some(host) if host.contains("://") => Some(host.into()),
+        Some(host) => Some(format!("https://{host}")),
+        None => named_cloud.then(|| "https://ollama.com".into()),
+    })
+}
+
+/// Raw source code goes in here, so callers must check that `base` is local and the model is not a
+/// cloud one first.
 pub async fn embed(base: &Url, model: &str, texts: &[String]) -> Result<Vec<Vec<f32>>> {
     let url = format!("{}/api/embed", base.as_str().trim_end_matches('/'));
     let reply = send_json(client(base)?.post(url).json(&json!({"model": model, "input": texts}))).await?;

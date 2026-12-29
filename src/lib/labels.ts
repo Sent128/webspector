@@ -12,6 +12,7 @@ import type { NodeKind } from "../types/generated/NodeKind";
 import type { PatchStatus } from "../types/generated/PatchStatus";
 import type { ProviderKind } from "../types/generated/ProviderKind";
 import type { RedactionKind } from "../types/generated/RedactionKind";
+import type { RetentionChoice } from "../types/generated/RetentionChoice";
 import type { Severity } from "../types/generated/Severity";
 import type { TokenVerdict } from "../types/generated/TokenVerdict";
 import type { WorkspaceSource } from "../types/generated/WorkspaceSource";
@@ -53,6 +54,13 @@ export const providerLabel: Record<ProviderKind, string> = {
   anthropic: "Anthropic",
   openAi: "OpenAI",
   gemini: "Gemini",
+};
+
+export const RETENTION_CHOICES: RetentionChoice[] = ["refuse", "zeroRetention", "accept"];
+export const retentionLabel: Record<RetentionChoice, { name: Message; about: Message }> = {
+  refuse: { name: msg("Do not send"), about: msg("Payloads stay on this computer. You can still build and check them") },
+  zeroRetention: { name: msg("Send, because my account has zero data retention"), about: msg("An agreement you sign with the provider for your organization. The app cannot check that you have one") },
+  accept: { name: msg("Send, and accept that the provider keeps it"), about: msg("The provider follows its public policy, shown below") },
 };
 
 export const redactionLabel: Record<RedactionKind, Label> = {
@@ -114,6 +122,10 @@ export const confidenceLabel: Record<Confidence, Message> = { high: msg("High co
 
 export const patchStatusLabel: Record<PatchStatus, { name: Message; why: Message | null }> = {
   applies: { name: msg("Applies to the current file"), why: null },
+  breaksFile: {
+    name: msg("Would break the file"),
+    why: msg("The edit fits the current file, but afterwards the file no longer parses or its brackets do not match. AI may have repeated lines that are already there. Use the diff as a hint and edit by hand"),
+  },
   searchNotFound: {
     name: msg("Original code not found"),
     why: msg("The code AI quoted is not in the current file. The file may have changed, or AI copied it wrong, so the app made no diff"),

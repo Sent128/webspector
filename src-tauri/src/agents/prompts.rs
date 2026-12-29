@@ -9,7 +9,7 @@ Secrets and personal data were replaced before you saw them, for example [REDACT
 
 Name a file the way its evidence heading does, for example `src/orders.js`. Stack traces show paths inside a container, such as `/app/src/orders.js`, which do not exist in the workspace.
 
-Base every claim on the evidence. If the evidence does not settle something, say what is missing instead of filling the gap. An empty list is a good answer when there is nothing to report.";
+Base every claim on the evidence, and quote it. Copy each quote character for character, as one whole line or part of one, with no translation, file name or line number added. The app looks up every quote and marks a claim as unconfirmed when it is not there. If the evidence does not settle something, say what is missing instead of filling the gap. An empty list is a good answer when there is nothing to report.";
 
 const EDITS: &str = "\
 Rules for `edits`: propose one only when the file's current text is in the evidence. Copy `search` from it character for character, including indentation, and make it long enough to occur once in that file. Keep each edit minimal. To create a new file, leave `search` empty. Never put a [REDACTED_...] tag in an edit. If you cannot meet these rules, describe the change in words and leave `edits` empty.";

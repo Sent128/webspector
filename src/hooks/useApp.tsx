@@ -3,7 +3,9 @@ import { type DiagnoseAction, type DiagnoseState, diagnoseReducer, emptyDraft, i
 import { localeTag, setLanguage } from "../lib/i18n";
 import { asAppError, ipc } from "../lib/ipc";
 import type { Page, Route, SettingsSection } from "../lib/nav";
+import { destinationKey } from "../lib/provider";
 import type { AppError } from "../types/generated/AppError";
+import type { Destination } from "../types/generated/Destination";
 import type { Finding } from "../types/generated/Finding";
 import type { HistoryItem } from "../types/generated/HistoryItem";
 import type { Language } from "../types/generated/Language";
@@ -32,6 +34,8 @@ interface App {
   changeLanguage: (language: Language) => Promise<void>;
   secrets: Resource<SecretStatus[]>;
   reloadSecrets: () => void;
+  /** Where the saved settings send a payload. An error means it could not be told, such as when Ollama is not running. */
+  destination: Resource<Destination>;
 
   history: Resource<HistoryItem[]>;
   reloadHistory: () => void;
@@ -76,6 +80,7 @@ export function AppProvider({ initialSettings, children }: { initialSettings: Se
   const [jobs, setJobs] = useState<Record<string, Job>>({});
   const [diagnose, dispatchDiagnose] = useReducer(diagnoseReducer, initialDiagnose);
   const secrets = useResource("secrets", ipc.secretStatus);
+  const destination = useResource(destinationKey(settings), () => ipc.checkDestination(settings));
   const history = useResource("history", ipc.listHistory);
   const workspaces = useResource("workspaces", ipc.listWorkspaces);
 
@@ -195,6 +200,7 @@ export function AppProvider({ initialSettings, children }: { initialSettings: Se
         changeLanguage,
         secrets: secrets.resource,
         reloadSecrets: secrets.reload,
+        destination: destination.resource,
         history: history.resource,
         reloadHistory: history.reload,
         deleteHistory,

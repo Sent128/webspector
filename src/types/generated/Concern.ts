@@ -5,4 +5,8 @@ export type Concern = { title: string, explanation: string,
 /**
  * Names of the graph components involved.
  */
-components: Array<string>, recommendation: string, severity: Severity, };
+components: Array<string>, 
+/**
+ * Lines copied exactly from the evidence that support this.
+ */
+evidence: Array<string>, recommendation: string, severity: Severity, };

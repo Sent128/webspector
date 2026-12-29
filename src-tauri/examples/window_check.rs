@@ -50,7 +50,7 @@ mod macos {
         js(window, "window.__bad = []; addEventListener('securitypolicyviolation', e => __bad.push('csp ' + e.violatedDirective + ' ' + e.blockedURI)); addEventListener('error', e => __bad.push(String(e.message))); addEventListener('unhandledrejection', e => __bad.push(String(e.reason))); 1");
         picture(window, out.join("1-dashboard.png"));
 
-        open(window, "สแกนเว็บ");
+        open(window, "Web scan");
         wait(window, "document.querySelector('form input.mono') !== null");
         js(window, &format!(
             "(() => {{ const i = document.querySelector('form input.mono'); \
@@ -60,10 +60,10 @@ mod macos {
         ));
         wait(window, "!document.querySelector('form button[type=submit]').disabled");
         js(window, "document.querySelector('form button[type=submit]').click(), 1");
-        wait(window, "document.body.innerText.includes('TLS และ certificate')");
+        wait(window, "document.body.innerText.includes('TLS and certificate')");
         picture(window, out.join("2-scan.png"));
 
-        for (n, page) in [(3, "Logs"), (4, "Workspace"), (5, "วินิจฉัย"), (6, "ตั้งค่า")] {
+        for (n, page) in [(3, "Logs"), (4, "Workspace"), (5, "Diagnose"), (6, "Settings")] {
             open(window, page);
             std::thread::sleep(Duration::from_millis(400));
             picture(window, out.join(format!("{n}.png")));
