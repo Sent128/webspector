@@ -343,7 +343,7 @@ ai_output! {
     pub struct ProposedEdit {
         /// Path relative to the workspace root.
         pub file: String,
-        /// Text copied exactly from the current file, long enough to occur only once.
+        /// Text copied exactly from the current file, long enough to occur only once. Empty to create a new file.
         pub search: String,
         /// Text that replaces it.
         pub replace: String,
@@ -386,7 +386,8 @@ wire! {
         pub file: String,
         pub rationale: String,
         pub status: PatchStatus,
-        /// Unified diff. Empty unless `status` is `applies`.
+        /// Unified diff against the file on disk. With `touchesRedacted` it is redacted for reading
+        /// and will not apply. Empty for every other failed status.
         pub diff: String,
     }
     pub struct Diagnosis {

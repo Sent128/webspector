@@ -30,3 +30,4 @@ impl Net {
     /// Waits for the host's rate limit, then sends. Does not follow redirects.
     pub async fn send(&self, _request: ReadRequest) -> Result<reqwest::Response> { todo!("network worker") }
 }
+pub async fn is_local(_url: &Url) -> bool { todo!("network worker") }

@@ -33,7 +33,7 @@ hmac = "0.13"
 getrandom = "0.4"
 hex = "0.4"
 base64 = "0.23"
-rusqlite = { version = "0.44", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled", "chrono"] }
 sqlite-vec = "0.1"
 keyring = "4"
 git2 = { version = "0.22", default-features = false, features = ["vendored-libgit2"] }

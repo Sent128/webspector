@@ -19,4 +19,5 @@ impl CodeIndex {
     pub fn store_embeddings(&mut self, _model: &str, _vectors: &[(i64, Vec<f32>)]) -> Result<()> { todo!("workspace worker") }
     /// Keyword search, fused with vector search when `vector` is given as (model, query embedding).
     pub fn search(&self, _workspace_id: &str, _query: &str, _vector: Option<(&str, &[f32])>, _limit: usize) -> Result<Vec<Chunk>> { todo!("workspace worker") }
+    pub fn remove(&mut self, _workspace_id: &str) -> Result<()> { todo!("workspace worker") }
 }

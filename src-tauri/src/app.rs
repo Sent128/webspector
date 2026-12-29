@@ -1,0 +1,523 @@
+//! Application service: every use case the UI can trigger, with no Tauri types, so tests drive
+//! the same code the window does.
+
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use chrono::Utc;
+use sha2::{Digest, Sha256};
+use tokio::sync::Notify;
+
+use crate::agents::evidence::Evidence;
+use crate::agents::{self, patch, report};
+use crate::collectors::{self, cloudwatch::AwsCredentials, workspace};
+use crate::context::index::CodeIndex;
+use crate::context::{dedupe, frames};
+use crate::error::{AppError, Result};
+use crate::llm::{self, Target};
+use crate::net::Net;
+use crate::sanitizer::{Sanitized, Sanitizer, Tally};
+use crate::storage::{Db, SecretStore, new_id};
+use crate::types::*;
+
+/// A payload the user has seen or is looking at, waiting to be sent.
+struct Prepared {
+    preview: PayloadPreview,
+    system: Sanitized,
+    user: Sanitized,
+    target: Target,
+    root: Option<PathBuf>,
+    graph: Option<ArchGraph>,
+}
+
+pub struct App {
+    db: Db,
+    secrets: Arc<dyn SecretStore>,
+    net: Net,
+    offline: Arc<AtomicBool>,
+    index: Arc<Mutex<CodeIndex>>,
+    snapshots: PathBuf,
+    prepared: Mutex<VecDeque<Arc<Prepared>>>,
+    running: Mutex<HashMap<String, Arc<Notify>>>,
+    /// Results of the last OSV check per workspace, reused by the security agent.
+    vulnerabilities: Mutex<HashMap<String, Vec<Finding>>>,
+}
+
+/// Prepared payloads kept so a failed send can be retried.
+const KEEP_PREPARED: usize = 8;
+const LOG_FILE_LIMIT: u64 = 200 * 1024 * 1024;
+const TRIAGE_GROUPS: usize = 5;
+const EMBED_BATCH: usize = 16;
+
+/// Parsing, Git and SQLite work runs off the async threads so the window stays responsive.
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    tokio::task::spawn_blocking(work).await.map_err(|e| AppError::Storage(format!("งานเบื้องหลังล้มเหลว: {e}")))?
+}
+
+impl App {
+    pub fn open(data_dir: &Path, secrets: Arc<dyn SecretStore>) -> Result<Self> {
+        Self::with_net(data_dir, secrets, Net::new)
+    }
+
+    /// Lets tests inject faster rate limits.
+    pub fn with_net(data_dir: &Path, secrets: Arc<dyn SecretStore>, net: impl FnOnce(Arc<AtomicBool>) -> Net) -> Result<Self> {
+        std::fs::create_dir_all(data_dir)?;
+        let db = Db::open(&data_dir.join("webspector.sqlite"))?;
+        let offline = Arc::new(AtomicBool::new(db.settings()?.offline));
+        Ok(Self {
+            net: net(offline.clone()),
+            offline,
+            index: Arc::new(Mutex::new(CodeIndex::open(&data_dir.join("code-index.sqlite"))?)),
+            snapshots: data_dir.join("snapshots"),
+            db,
+            secrets,
+            prepared: Mutex::default(),
+            running: Mutex::default(),
+            vulnerabilities: Mutex::default(),
+        })
+    }
+
+    // ------------------------------------------------------------ settings and secrets
+
+    pub fn settings(&self) -> Result<Settings> { self.db.settings() }
+
+    pub fn save_settings(&self, settings: Settings) -> Result<Settings> {
+        Sanitizer::new(&settings.custom_rules)?;
+        llm::parse_base(&settings.ollama_url)?;
+        llm::parse_base(&settings.open_ai_compatible_url)?;
+        if !(4_000..=400_000).contains(&settings.max_payload_tokens) {
+            return Err(AppError::Invalid("เพดาน token ต้องอยู่ระหว่าง 4,000 ถึง 400,000".into()));
+        }
+        self.db.save_settings(&settings)?;
+        self.offline.store(settings.offline, Ordering::SeqCst);
+        Ok(settings)
+    }
+
+    pub fn secret_status(&self) -> Result<Vec<SecretStatus>> {
+        let filled = self.db.filled_slots()?;
+        Ok(SecretSlot::ALL.iter().map(|&slot| SecretStatus { slot, present: filled.contains(&slot) }).collect())
+    }
+    pub fn set_secret(&self, slot: SecretSlot, value: &str) -> Result<()> {
+        let value = value.trim();
+        if value.is_empty() { return Err(AppError::Invalid("ค่าที่กรอกว่างเปล่า".into())); }
+        self.secrets.set(slot, value)?;
+        self.db.mark_slot(slot, true)
+    }
+    pub fn delete_secret(&self, slot: SecretSlot) -> Result<()> {
+        self.secrets.delete(slot)?;
+        self.db.mark_slot(slot, false)
+    }
+    fn secret(&self, slot: SecretSlot) -> Result<String> {
+        self.optional_secret(slot)?.ok_or_else(|| AppError::MissingSecret(format!("ยังไม่ได้ตั้งค่า token ของ {slot:?}")))
+    }
+    fn optional_secret(&self, slot: SecretSlot) -> Result<Option<String>> {
+        // An empty slot never touches the keychain, so it never shows an access prompt.
+        if self.db.filled_slots()?.contains(&slot) { self.secrets.get(slot) } else { Ok(None) }
+    }
+    pub async fn check_token(&self, slot: SecretSlot, base_url: Option<&str>) -> Result<TokenCheck> {
+        collectors::tokens::check(&self.net, slot, &self.secret(slot)?, base_url).await
+    }
+
+    pub fn preview_redaction(&self, text: &str, rules: &[CustomRule]) -> Result<RedactionPreview> {
+        let mut tally = Tally::default();
+        let clean = Sanitizer::new(rules)?.clean(text, &mut tally);
+        Ok(RedactionPreview { text: clean.as_str().into(), redactions: tally.counts() })
+    }
+
+    // ------------------------------------------------------------ collectors
+
+    pub async fn scan_web(&self, url: &str) -> Result<Stored<WebScan>> {
+        let scan = collectors::web::scan(&self.net, url).await?;
+        let id = new_id();
+        self.db.insert(&id, HistoryKind::WebScan, &scan.final_url, scan.scanned_at, &scan)?;
+        Ok(Stored { id, value: scan })
+    }
+
+    pub async fn import_log_file(&self, path: &Path) -> Result<LogBatch> {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let (path, label) = (path.to_owned(), name.clone());
+        let raw = blocking(move || {
+            let size = std::fs::metadata(&path)?.len();
+            if size > LOG_FILE_LIMIT { return Err(AppError::Invalid("ไฟล์ใหญ่เกิน 200 MB ลองตัดเฉพาะช่วงเวลาที่สนใจ".into())); }
+            collectors::logs::parse(&name, &String::from_utf8_lossy(&std::fs::read(&path)?))
+        })
+        .await?;
+        self.store_logs(LogSource::File, label, raw).await
+    }
+
+    pub async fn fetch_logs(&self, connector: &ConnectorConfig, hours: u32) -> Result<LogBatch> {
+        let hours = hours.clamp(1, 24 * 14);
+        let (source, label, raw) = match connector {
+            ConnectorConfig::Sentry { base_url, organization, project } => {
+                let token = self.secret(SecretSlot::Sentry)?;
+                (LogSource::Sentry, format!("Sentry {organization}"),
+                 collectors::sentry::fetch(&self.net, base_url, organization, project.as_deref(), &token, hours).await?)
+            }
+            ConnectorConfig::Datadog { site, query } => {
+                let token = self.secret(SecretSlot::Datadog)?;
+                (LogSource::Datadog, format!("Datadog {query}"), collectors::datadog::fetch(&self.net, site, query, &token, hours).await?)
+            }
+            ConnectorConfig::CloudWatch { region, log_group, filter_pattern } => {
+                let aws = AwsCredentials {
+                    access_key_id: self.secret(SecretSlot::AwsAccessKeyId)?,
+                    secret_access_key: self.secret(SecretSlot::AwsSecretAccessKey)?,
+                    session_token: self.optional_secret(SecretSlot::AwsSessionToken)?,
+                };
+                (LogSource::CloudWatch, format!("CloudWatch {log_group}"),
+                 collectors::cloudwatch::fetch(&self.net, region, log_group, filter_pattern.as_deref(), &aws, hours).await?)
+            }
+            ConnectorConfig::Jaeger { base_url, service } =>
+                (LogSource::Jaeger, format!("Jaeger {service}"), collectors::jaeger::fetch(&self.net, base_url, service, hours).await?),
+        };
+        self.store_logs(source, label, raw).await
+    }
+
+    /// Raw events stop here. Only grouped, sanitized text reaches the database or the UI.
+    async fn store_logs(&self, source: LogSource, label: String, raw: RawLogs) -> Result<LogBatch> {
+        let sanitizer = Sanitizer::new(&self.db.settings()?.custom_rules)?;
+        let batch = blocking(move || {
+            let RawLogs { total, mut events, mut dependencies, mut warnings } = raw;
+            for e in events.iter_mut().filter(|e| e.frames.is_empty()) { e.frames = collectors::logs::parse_stack(&e.raw); }
+            let kept_events = events.iter().map(|e| e.occurrences).sum();
+            let mut groups = dedupe::group(events);
+            let mut tally = Tally::default();
+            let mut label = label;
+            {
+                let mut clean = |s: &mut String| sanitizer.clean_string(s, &mut tally);
+                clean(&mut label);
+                warnings.iter_mut().for_each(&mut clean);
+                for d in &mut dependencies { clean(&mut d.from); clean(&mut d.to); }
+                for g in &mut groups {
+                    clean(&mut g.title);
+                    clean(&mut g.sample);
+                    if let Some(s) = &mut g.service { clean(s); }
+                    for f in &mut g.frames { clean(&mut f.file); if let Some(n) = &mut f.function { clean(n); } }
+                }
+            }
+            Ok(LogBatch { id: new_id(), source, label, imported_at: Utc::now(), total_events: total, kept_events, groups, dependencies, redactions: tally.counts(), warnings })
+        })
+        .await?;
+        self.db.insert(&batch.id, HistoryKind::Logs, &batch.label, batch.imported_at, &batch)?;
+        Ok(batch)
+    }
+
+    // ------------------------------------------------------------ workspaces
+
+    pub async fn open_workspace(&self, path: &Path) -> Result<WorkspaceInfo> {
+        let path = path.to_owned();
+        let info = blocking(move || {
+            let root = path.canonicalize().map_err(|_| AppError::NotFound("ไม่พบโฟลเดอร์นี้".into()))?;
+            if !root.is_dir() { return Err(AppError::Invalid("ต้องเลือกโฟลเดอร์ ไม่ใช่ไฟล์".into())); }
+            // Derived from the path, so reopening a folder finds its existing index.
+            let id = hex::encode(&Sha256::digest(root.to_string_lossy().as_bytes())[..16]);
+            let label = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| root.display().to_string());
+            describe(id, &root, label, WorkspaceSource::Local)
+        })
+        .await?;
+        self.keep_workspace(info)
+    }
+
+    pub async fn fetch_remote_workspace(&self, repo: &RemoteRepo) -> Result<WorkspaceInfo> {
+        let slot = match repo.source {
+            WorkspaceSource::GitHub => SecretSlot::GitHub,
+            WorkspaceSource::GitLab => SecretSlot::GitLab,
+            WorkspaceSource::Local => return Err(AppError::Invalid("ต้องเลือก GitHub หรือ GitLab".into())),
+        };
+        let token = self.optional_secret(slot)?;
+        let key = format!("{:?} {} {} {:?}", repo.source, repo.base_url, repo.repo, repo.reference);
+        let id = hex::encode(&Sha256::digest(key.as_bytes())[..16]);
+        // Download next to the old snapshot and swap, so a failed download keeps the old one.
+        let (dest, fresh) = (self.snapshots.join(&id), self.snapshots.join(format!("{id}.new")));
+        let _ = std::fs::remove_dir_all(&fresh);
+        std::fs::create_dir_all(&fresh)?;
+        let snapshot = match collectors::remote_repo::download(&self.net, repo, token.as_deref(), &fresh).await {
+            Ok(s) => s,
+            Err(e) => { let _ = std::fs::remove_dir_all(&fresh); return Err(e); }
+        };
+        let _ = std::fs::remove_dir_all(&dest);
+        std::fs::rename(&fresh, &dest)?;
+        let (label, source) = (repo.repo.clone(), repo.source);
+        let mut info = blocking(move || describe(id, &dest, label, source)).await?;
+        info.branch = snapshot.branch;
+        info.recent_commits = snapshot.recent_commits;
+        self.keep_workspace(info)
+    }
+
+    fn keep_workspace(&self, mut info: WorkspaceInfo) -> Result<WorkspaceInfo> {
+        if let Ok(before) = self.db.workspace(&info.id) { info.index = before.index; }
+        self.db.put_workspace(&info)?;
+        Ok(info)
+    }
+
+    pub fn workspaces(&self) -> Result<Vec<WorkspaceInfo>> { self.db.workspaces() }
+
+    pub fn forget_workspace(&self, id: &str) -> Result<()> {
+        let info = self.db.workspace(id)?;
+        self.index.lock().expect("lock").remove(id)?;
+        // Only snapshots we downloaded are ours to delete. The user's own folder stays.
+        if info.source != WorkspaceSource::Local { let _ = std::fs::remove_dir_all(self.snapshots.join(&info.id)); }
+        self.db.delete_workspace(id)
+    }
+
+    pub async fn index_workspace(&self, id: &str) -> Result<IndexStatus> {
+        let mut info = self.db.workspace(id)?;
+        let settings = self.db.settings()?;
+        let (index, key, root) = (self.index.clone(), info.id.clone(), PathBuf::from(&info.root));
+        let mut status = blocking(move || index.lock().expect("lock").refresh(&key, &root)).await?;
+        let model = settings.models.embedding.trim();
+        if !model.is_empty() {
+            let base = self.embedding_host(&settings).await?;
+            loop {
+                let batch = self.index.lock().expect("lock").pending(id, model, EMBED_BATCH)?;
+                if batch.is_empty() { break; }
+                let texts: Vec<String> = batch.iter().map(|c| format!("{}\n{}", c.file, c.text)).collect();
+                let vectors = llm::embed(&base, model, &texts).await?;
+                let rows: Vec<_> = batch.iter().map(|c| c.id).zip(vectors).collect();
+                self.index.lock().expect("lock").store_embeddings(model, &rows)?;
+            }
+            status = IndexStatus { embedded: status.chunks, embedding_model: Some(model.into()), ..status };
+        }
+        info.index = status.clone();
+        self.db.put_workspace(&info)?;
+        Ok(status)
+    }
+
+    /// Embedding input is raw source code, so it may only go to this machine or the local network.
+    async fn embedding_host(&self, settings: &Settings) -> Result<url::Url> {
+        let base = llm::parse_base(&settings.ollama_url)?;
+        if !crate::net::is_local(&base).await {
+            return Err(AppError::Invalid("สร้าง embedding ได้เฉพาะกับ Ollama ในเครื่องหรือเครือข่ายภายใน เพราะต้องใช้ source code ที่ยังไม่ผ่านการกรอง".into()));
+        }
+        Ok(base)
+    }
+
+    pub async fn analyze_workspace(&self, id: &str) -> Result<WorkspaceAnalysis> {
+        let root = PathBuf::from(self.db.workspace(id)?.root);
+        blocking(move || collectors::iac::analyze(&root)).await
+    }
+
+    pub async fn check_dependencies(&self, id: &str) -> Result<Vec<Finding>> {
+        let analysis = self.analyze_workspace(id).await?;
+        let found = collectors::osv::check(&self.net, &analysis.dependencies).await?;
+        self.vulnerabilities.lock().expect("lock").insert(id.into(), found.clone());
+        Ok(found)
+    }
+
+    // ------------------------------------------------------------ diagnosis
+
+    fn provider_key(&self, kind: ProviderKind) -> Result<Option<String>> {
+        match kind {
+            ProviderKind::Ollama => Ok(None),
+            ProviderKind::OpenAiCompatible => self.optional_secret(SecretSlot::OpenAiCompatible),
+            ProviderKind::Anthropic => self.secret(SecretSlot::Anthropic).map(Some),
+            ProviderKind::OpenAi => self.secret(SecretSlot::OpenAi).map(Some),
+            ProviderKind::Gemini => self.secret(SecretSlot::Gemini).map(Some),
+        }
+    }
+
+    pub async fn list_models(&self, kind: ProviderKind) -> Result<Vec<String>> {
+        let target = Target::from_settings(&self.db.settings()?, kind)?;
+        self.net.guard(&target.base).await?;
+        target.list_models(self.provider_key(kind)?.as_deref()).await
+    }
+
+    pub async fn prepare_diagnosis(&self, request: DiagnosisRequest) -> Result<PayloadPreview> {
+        let settings = self.db.settings()?;
+        let target = Target::from_settings(&settings, settings.provider)?;
+        if target.model.trim().is_empty() { return Err(AppError::Invalid("ยังไม่ได้เลือกโมเดลในหน้าตั้งค่า".into())); }
+        self.net.guard(&target.base).await?;
+        let is_local = crate::net::is_local(&target.base).await;
+
+        let workspace = request.workspace_id.as_deref().map(|id| self.db.workspace(id)).transpose()?;
+        let evidence = self.gather(&request, workspace.as_ref(), &settings).await?;
+        let mut graph = evidence.analysis.as_ref().map(|a| a.graph.clone());
+        if request.agent == AgentKind::Architecture { graph = with_traces(graph, &evidence.logs); }
+
+        let sections = evidence.sections(request.agent);
+        if sections.is_empty() { return Err(AppError::Invalid("ไม่มีข้อมูลให้วิเคราะห์ เลือก workspace ผลสแกน หรือ log ก่อน".into())); }
+        let sanitizer = Sanitizer::new(&settings.custom_rules)?;
+        let (agent, language, budget) = (request.agent, settings.language, settings.max_payload_tokens);
+        let local_provider = matches!(target.kind, ProviderKind::Ollama | ProviderKind::OpenAiCompatible);
+        let prompt = blocking(move || Ok(agents::build_prompt(agent, sections, language, local_provider, budget, &sanitizer))).await?;
+
+        let preview = PayloadPreview {
+            id: new_id(),
+            agent,
+            provider: target.kind,
+            model: target.model.clone(),
+            destination: target.base.to_string(),
+            is_local,
+            system: prompt.system.as_str().into(),
+            user: prompt.user.as_str().into(),
+            redactions: prompt.tally.counts(),
+            estimated_tokens: prompt.estimated_tokens,
+            omissions: prompt.omissions,
+        };
+        let prepared = Prepared {
+            preview: preview.clone(), system: prompt.system, user: prompt.user, target,
+            root: workspace.map(|w| w.root.into()),
+            graph: graph.filter(|_| agent == AgentKind::Architecture),
+        };
+        let mut queue = self.prepared.lock().expect("lock");
+        if queue.len() == KEEP_PREPARED { queue.pop_front(); }
+        queue.push_back(Arc::new(prepared));
+        Ok(preview)
+    }
+
+    async fn gather(&self, request: &DiagnosisRequest, workspace: Option<&WorkspaceInfo>, settings: &Settings) -> Result<Evidence> {
+        let logs = request.log_ids.iter().map(|id| self.logs(id)).collect::<Result<Vec<_>>>()?;
+        let wanted: HashSet<&String> = request.fingerprints.iter().collect();
+        let mut groups: Vec<ErrorGroup> = logs.iter().flat_map(|l| l.groups.clone())
+            .filter(|g| wanted.is_empty() || wanted.contains(&g.fingerprint)).collect();
+        groups.sort_by_key(|g| std::cmp::Reverse(g.count));
+        if wanted.is_empty() { groups.truncate(TRIAGE_GROUPS); }
+
+        let mut evidence = Evidence {
+            note: request.note.clone().filter(|n| !n.trim().is_empty()),
+            scan: request.scan_id.as_deref().map(|id| self.scan(id)).transpose()?.map(|s| s.value),
+            logs, groups, ..Evidence::default()
+        };
+        let Some(ws) = workspace else { return Ok(evidence) };
+        let root = PathBuf::from(&ws.root);
+        if !root.is_dir() { return Err(AppError::NotFound("โฟลเดอร์ของ workspace นี้ถูกย้ายหรือลบไปแล้ว".into())); }
+
+        if request.agent == AgentKind::BugTriage {
+            let all_frames: Vec<StackFrame> = evidence.groups.iter().flat_map(|g| g.frames.clone()).collect();
+            let (r, is_git) = (root.clone(), ws.is_git);
+            (evidence.windows, evidence.commits) = blocking(move || {
+                let windows = frames::resolve(&r, &all_frames, 40);
+                let mut files: Vec<String> = windows.iter().map(|w| w.file.clone()).collect();
+                files.dedup();
+                let commits = if is_git && !files.is_empty() { workspace::commits_touching(&r, &files, 5)? } else { Vec::new() };
+                Ok((windows, commits))
+            })
+            .await?;
+            evidence.related = self.related_code(ws, &evidence, settings).await?;
+        } else {
+            evidence.analysis = Some(self.analyze_workspace(&ws.id).await?);
+            evidence.vulnerabilities = self.vulnerabilities.lock().expect("lock").get(&ws.id).cloned().unwrap_or_default();
+            // Lockfiles are huge, and their useful part is already in the vulnerability list.
+            evidence.config_files = ws.config_files.iter()
+                .filter(|f| !f.ends_with("package-lock.json") && !f.ends_with("Cargo.lock"))
+                .filter_map(|f| workspace::read(&root, f).ok().map(|text| (f.clone(), text))).collect();
+        }
+        Ok(evidence)
+    }
+
+    /// RAG: code that resembles the error but is not on the stack.
+    async fn related_code(&self, ws: &WorkspaceInfo, evidence: &Evidence, settings: &Settings) -> Result<Vec<crate::context::index::Chunk>> {
+        if ws.index.chunks == 0 { return Ok(Vec::new()); }
+        let mut query: String = evidence.groups.iter().map(|g| format!("{} ", g.title)).collect();
+        for f in evidence.groups.iter().flat_map(|g| &g.frames).filter(|f| f.in_app) { query.extend(f.function.iter().map(|n| format!("{n} "))); }
+        query.push_str(evidence.note.as_deref().unwrap_or_default());
+
+        let vector = match &ws.index.embedding_model {
+            Some(model) => {
+                let base = self.embedding_host(settings).await?;
+                // Search still works on keywords when Ollama is not running.
+                llm::embed(&base, model, std::slice::from_ref(&query)).await.ok().and_then(|v| v.into_iter().next()).map(|v| (model.clone(), v))
+            }
+            None => None,
+        };
+        let found = self.index.lock().expect("lock").search(&ws.id, &query, vector.as_ref().map(|(m, v)| (m.as_str(), v.as_slice())), 12)?;
+        let shown = |file: &str, line: u32| evidence.windows.iter().any(|w| w.file == file && (w.start_line..w.start_line + 80).contains(&line));
+        Ok(found.into_iter().filter(|c| !shown(&c.file, c.start_line)).take(6).collect())
+    }
+
+    /// Sends exactly the previewed payload.
+    pub async fn run_diagnosis(&self, payload_id: &str) -> Result<Diagnosis> {
+        let prepared = self.prepared.lock().expect("lock").iter().find(|p| p.preview.id == payload_id).cloned()
+            .ok_or_else(|| AppError::NotFound("payload นี้หมดอายุแล้ว สร้างพรีวิวใหม่อีกครั้ง".into()))?;
+        // Offline mode may have been switched on after the preview.
+        self.net.guard(&prepared.target.base).await?;
+        let key = self.provider_key(prepared.target.kind)?;
+
+        let cancel = Arc::new(Notify::new());
+        match self.running.lock().expect("lock").entry(payload_id.into()) {
+            Entry::Occupied(_) => return Err(AppError::Invalid("payload นี้กำลังส่งอยู่แล้ว".into())),
+            Entry::Vacant(slot) => { slot.insert(cancel.clone()); }
+        }
+        let schema = agents::schema(prepared.preview.agent);
+        let request = llm::Request { system: &prepared.system, user: &prepared.user, schema: &schema, estimated_tokens: prepared.preview.estimated_tokens };
+        let reply = tokio::select! {
+            reply = prepared.target.complete(key.as_deref(), request) => reply,
+            () = cancel.notified() => Err(AppError::Invalid("ยกเลิกแล้ว".into())),
+        };
+        self.running.lock().expect("lock").remove(payload_id);
+
+        let diagnosis = self.finish(&prepared, reply?)?;
+        self.prepared.lock().expect("lock").retain(|p| p.preview.id != payload_id);
+        Ok(diagnosis)
+    }
+
+    fn finish(&self, prepared: &Prepared, reply: llm::Reply) -> Result<Diagnosis> {
+        let output = agents::parse_report(prepared.preview.agent, &reply.text)?;
+        let sanitizer = Sanitizer::new(&self.db.settings()?.custom_rules)?;
+        let patches = prepared.root.as_deref().map(|r| patch::build(r, agents::edits(&output), &sanitizer)).unwrap_or_default();
+        let graph = match (&output, &prepared.graph) {
+            (AgentReport::Architecture(r), Some(g)) => Some(agents::merge_inferred(g.clone(), r)),
+            _ => None,
+        };
+        let summary = match &output {
+            AgentReport::Architecture(r) => &r.summary,
+            AgentReport::BugTriage(r) => r.root_causes.first().map_or(&r.summary, |c| &c.title),
+            AgentReport::Security(r) => &r.summary,
+        };
+        let label: String = summary.chars().take(90).collect();
+        let diagnosis = Diagnosis {
+            id: new_id(), created_at: Utc::now(), provider: prepared.target.kind, model: prepared.target.model.clone(),
+            output, graph, patches, redactions: prepared.preview.redactions.clone(),
+            input_tokens: reply.input_tokens, output_tokens: reply.output_tokens,
+        };
+        self.db.insert(&diagnosis.id, HistoryKind::Diagnosis, &label, diagnosis.created_at, &diagnosis)?;
+        Ok(diagnosis)
+    }
+
+    pub fn cancel_diagnosis(&self, payload_id: &str) {
+        if let Some(n) = self.running.lock().expect("lock").get(payload_id) { n.notify_one(); }
+    }
+
+    // ------------------------------------------------------------ history and export
+
+    pub fn history(&self) -> Result<Vec<HistoryItem>> { self.db.history() }
+    pub fn scan(&self, id: &str) -> Result<Stored<WebScan>> { Ok(Stored { id: id.into(), value: self.db.load(id, HistoryKind::WebScan)? }) }
+    pub fn logs(&self, id: &str) -> Result<LogBatch> { self.db.load(id, HistoryKind::Logs) }
+    pub fn diagnosis(&self, id: &str) -> Result<Diagnosis> { self.db.load(id, HistoryKind::Diagnosis) }
+    pub fn delete_history(&self, id: &str) -> Result<()> { self.db.delete(id) }
+
+    pub fn export_diagnosis(&self, id: &str, format: ExportFormat, path: &Path) -> Result<()> {
+        let text = report::render(&self.diagnosis(id)?, format)?;
+        std::fs::write(path, text).map_err(|e| AppError::Storage(format!("เขียนไฟล์ไม่สำเร็จ: {e}")))
+    }
+}
+
+fn describe(id: String, root: &Path, label: String, source: WorkspaceSource) -> Result<WorkspaceInfo> {
+    let ws = workspace::open(root)?;
+    Ok(WorkspaceInfo {
+        id, root: root.to_string_lossy().into_owned(), label, source,
+        branch: ws.branch, is_git: ws.is_git, file_count: ws.file_count, config_files: ws.config_files, recent_commits: ws.recent_commits,
+        index: IndexStatus { chunks: 0, embedded: 0, embedding_model: None },
+    })
+}
+
+/// Adds services and calls seen in traces to the graph read from config.
+fn with_traces(graph: Option<ArchGraph>, logs: &[LogBatch]) -> Option<ArchGraph> {
+    let calls: Vec<&ServiceDependency> = logs.iter().flat_map(|l| &l.dependencies).collect();
+    if calls.is_empty() { return graph; }
+    let mut graph = graph.unwrap_or(ArchGraph { nodes: vec![], edges: vec![] });
+    for call in calls {
+        let (from, to) = (call.from.to_lowercase(), call.to.to_lowercase());
+        for (id, label) in [(&from, &call.from), (&to, &call.to)] {
+            if !graph.nodes.iter().any(|n| n.id == *id) {
+                graph.nodes.push(ArchNode { id: id.clone(), label: label.clone(), kind: NodeKind::Service, sources: vec!["traces".into()], replicas: None, details: vec![] });
+            }
+        }
+        if !graph.edges.iter().any(|e| e.from == from && e.to == to) {
+            graph.edges.push(ArchEdge { from, to, label: Some(format!("{} calls", call.calls)), origin: EdgeOrigin::Trace });
+        }
+    }
+    Some(graph)
+}
