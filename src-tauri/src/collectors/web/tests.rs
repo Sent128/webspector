@@ -30,7 +30,7 @@ async fn follows_redirects_then_samples_the_final_page_three_times_with_plain_ge
     .await;
 
     let start = format!("{}/?key=s3cret", server.uri().replace("http://", "http://user:s3cret@"));
-    let scan = scan(&fast_net(), &start).await.unwrap();
+    let scan = scan(&fast_net(), &start, None).await.unwrap();
 
     assert_eq!((scan.status, scan.http_version.as_str()), (200, "HTTP/1.1"));
     assert_eq!(scan.url, format!("{}/?key=***", server.uri()));
@@ -67,7 +67,7 @@ async fn detects_an_origin_that_is_echoed_with_credentials() {
         })
         .mount(&server)
         .await;
-    let scan = scan(&fast_net(), &server.uri()).await.unwrap();
+    let scan = scan(&fast_net(), &server.uri(), None).await.unwrap();
     assert!(scan.cors.reflects_origin && scan.cors.allow_credentials);
     assert_eq!(severity(&scan, "cors.reflected-origin.credentials"), Some(Severity::High));
 }
@@ -76,7 +76,7 @@ async fn detects_an_origin_that_is_echoed_with_credentials() {
 async fn stops_after_five_redirects() {
     let server = MockServer::start().await;
     mount(&server, "/loop", redirect("/loop")).await;
-    let scan = scan(&fast_net(), &format!("{}/loop", server.uri())).await.unwrap();
+    let scan = scan(&fast_net(), &format!("{}/loop", server.uri()), None).await.unwrap();
     assert_eq!((scan.redirects.len(), scan.status), (5, 302));
     assert_eq!(severity(&scan, "web.redirects.unfinished"), Some(Severity::Info));
     assert_eq!(scan.request_count as usize, server.received_requests().await.unwrap().len());
@@ -86,7 +86,7 @@ async fn stops_after_five_redirects() {
 async fn a_host_that_answers_429_gets_no_more_requests() {
     let server = MockServer::start().await;
     mount(&server, "/", ResponseTemplate::new(429).insert_header("retry-after", "60")).await;
-    let scan = scan(&fast_net(), &server.uri()).await.unwrap();
+    let scan = scan(&fast_net(), &server.uri(), None).await.unwrap();
     assert_eq!((scan.status, scan.request_count, scan.timing.samples.len()), (429, 1, 1));
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
     assert_eq!(severity(&scan, "performance.samples.incomplete"), Some(Severity::Info));
@@ -99,7 +99,7 @@ async fn sends_no_http_request_over_an_untrusted_certificate() {
     let front = MockServer::start().await;
     mount(&front, "/", redirect(tls_server.url.as_str())).await;
     for (start, requests) in [(tls_server.url.to_string(), 0), (front.uri(), 1)] {
-        let scan = scan(&fast_net(), &start).await.unwrap();
+        let scan = scan(&fast_net(), &start, None).await.unwrap();
         assert_eq!((scan.request_count, scan.status, scan.http_version.as_str()), (requests, 0, ""));
         assert_eq!(scan.final_url, tls_server.url.as_str());
         assert!(scan.timing.samples.is_empty() && scan.headers.is_empty());
@@ -113,7 +113,7 @@ async fn sends_no_http_request_over_an_untrusted_certificate() {
 #[tokio::test]
 async fn an_expired_certificate_is_described() {
     let server = TlsServer::start(&[&TLS13, &TLS12], 2021).await;
-    let scan = scan(&fast_net(), server.url.as_str()).await.unwrap();
+    let scan = scan(&fast_net(), server.url.as_str(), None).await.unwrap();
     assert_eq!(severity(&scan, "tls.certificate.expired"), Some(Severity::Critical));
     assert!(scan.tls.unwrap().certificate.unwrap().days_until_expiry < 0);
 }
@@ -121,7 +121,7 @@ async fn an_expired_certificate_is_described() {
 #[tokio::test]
 async fn unusable_input_is_rejected() {
     for input in ["", "not a url", "ftp://example.com"] {
-        assert!(matches!(scan(&fast_net(), input).await, Err(AppError::Invalid(_))), "{input}");
+        assert!(matches!(scan(&fast_net(), input, None).await, Err(AppError::Invalid(_))), "{input}");
     }
 }
 
@@ -129,7 +129,7 @@ async fn unusable_input_is_rejected() {
 #[tokio::test]
 #[ignore = "talks to the internet"]
 async fn live_example_com() {
-    let scan = scan(&Net::new(std::sync::Arc::default()), "example.com").await.unwrap();
+    let scan = scan(&Net::new(std::sync::Arc::default()), "example.com", None).await.unwrap();
     println!("{}", serde_json::to_string_pretty(&scan).unwrap());
     assert_eq!((scan.url.as_str(), scan.status), ("https://example.com/", 200));
     assert!(scan.tls.unwrap().trusted);
@@ -140,7 +140,7 @@ async fn live_example_com() {
 #[tokio::test]
 #[ignore = "talks to the internet"]
 async fn live_expired_certificate_stops_before_http() {
-    let scan = scan(&Net::new(std::sync::Arc::default()), "https://expired.badssl.com").await.unwrap();
+    let scan = scan(&Net::new(std::sync::Arc::default()), "https://expired.badssl.com", None).await.unwrap();
     println!("{}", serde_json::to_string_pretty(&scan).unwrap());
     let tls = scan.tls.unwrap();
     assert!(!tls.trusted && tls.certificate.unwrap().days_until_expiry < 0);

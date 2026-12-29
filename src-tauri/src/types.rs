@@ -32,7 +32,7 @@ macro_rules! wire_enum {
 wire_enum! {
     /// Ordered from most to least severe, so sorting ascending puts the worst first.
     pub enum Severity { Critical, High, Medium, Low, Info }
-    pub enum FindingCategory { Headers, Tls, Cookies, Cors, Performance, Config, Dependency }
+    pub enum FindingCategory { Headers, Tls, Cookies, Cors, Performance, Config, Dependency, Exposure, Injection }
     pub enum LogLevel { Fatal, Error, Warn }
     pub enum EventKind { Error, HttpServerError, SlowQuery }
     pub enum LogSource { File, Sentry, Datadog, CloudWatch, Jaeger }
@@ -104,6 +104,18 @@ wire! {
         pub findings: Vec<Finding>,
         /// How many HTTP requests this scan sent to the target.
         pub request_count: u32,
+        /// Set only when the user ran an authorized active scan on top of the passive one.
+        #[serde(default)]
+        pub active: Option<ActiveScanReport>,
+    }
+    /// What an opt-in active scan did. Its findings are merged into `WebScan.findings`.
+    pub struct ActiveScanReport {
+        /// The host the user confirmed they are allowed to test.
+        pub authorized_host: String,
+        pub pages_crawled: u32,
+        pub params_tested: u32,
+        pub request_count: u32,
+        pub warnings: Vec<Message>,
     }
     pub struct Redirect { pub status: u16, pub from: String, pub to: String }
     pub struct HeaderEntry { pub name: String, pub value: String }
@@ -485,6 +497,8 @@ wire! {
         pub open_ai_compatible_url: String,
         /// Blocks every non-local connection in the Rust core.
         pub offline: bool,
+        /// Lets the Web scan page run authorized, non-destructive active checks. Off by default.
+        pub active_scan: bool,
         pub language: Language,
         pub custom_rules: Vec<CustomRule>,
         pub max_payload_tokens: u32,
@@ -579,6 +593,7 @@ impl Default for Settings {
             ollama_url: "http://127.0.0.1:11434".into(),
             open_ai_compatible_url: "http://127.0.0.1:1234/v1".into(),
             offline: false,
+            active_scan: false,
             language: Language::English,
             custom_rules: Vec::new(),
             max_payload_tokens: 24_000,

@@ -201,7 +201,7 @@ async fn a_web_scan_feeds_the_security_agent() {
     let b = bench(json!({"summary": "s", "issues": [{"severity": "medium", "title": "no CSP", "explanation": "", "evidence": [], "remediation": ""}], "edits": []})).await;
     let site = MockServer::start().await;
     Mock::given(method("GET")).respond_with(ResponseTemplate::new(200).insert_header("set-cookie", "session=N0tARealPassw0rd; Path=/").insert_header("server", "nginx/1.25.1")).mount(&site).await;
-    let scan = b.app.scan_web(&site.uri()).await.unwrap();
+    let scan = b.app.scan_web(&site.uri(), None).await.unwrap();
     assert_eq!(site.received_requests().await.unwrap().len(), scan.value.request_count as usize, "the reported count is the real one");
     let preview = b.app.prepare_diagnosis(DiagnosisRequest { scan_id: Some(scan.id.clone()), ..request(AgentKind::Security) }).await.unwrap();
     assert!(preview.user.contains("nginx/1.25.1"));

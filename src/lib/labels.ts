@@ -109,6 +109,8 @@ export const categoryLabel: Record<FindingCategory, string> = {
   performance: "Performance",
   config: "Config",
   dependency: "Dependency",
+  exposure: "Exposure",
+  injection: "Injection",
 };
 
 export const nodeKindLabel: Record<NodeKind, string> = {

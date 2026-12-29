@@ -10,4 +10,8 @@ export type Settings = { provider: ProviderKind, models: ModelChoices, retention
 /**
  * Blocks every non-local connection in the Rust core.
  */
-offline: boolean, language: Language, customRules: Array<CustomRule>, maxPayloadTokens: number, connectors: Array<ConnectorConfig>, };
+offline: boolean, 
+/**
+ * Lets the Web scan page run authorized, non-destructive active checks. Off by default.
+ */
+activeScan: boolean, language: Language, customRules: Array<CustomRule>, maxPayloadTokens: number, connectors: Array<ConnectorConfig>, };

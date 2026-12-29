@@ -135,8 +135,19 @@ impl App {
 
     // ------------------------------------------------------------ collectors
 
-    pub async fn scan_web(&self, url: &str) -> Result<Stored<WebScan>> {
-        let scan = collectors::web::scan(&self.net, url).await?;
+    pub async fn scan_web(&self, url: &str, authorized_host: Option<&str>) -> Result<Stored<WebScan>> {
+        // Active scanning is opt-in. The UI sends the host only after the user confirms they own
+        // it, and the setting must be on, so a passive scan can never turn into an active one.
+        let active = match authorized_host.map(str::trim).filter(|h| !h.is_empty()) {
+            Some(host) => {
+                if !self.db.settings()?.active_scan {
+                    return Err(AppError::Invalid(tr!("Active scanning is off. Turn it on in Settings before you run it")));
+                }
+                Some(host)
+            }
+            None => None,
+        };
+        let scan = collectors::web::scan(&self.net, url, active).await?;
         let id = new_id();
         self.db.insert(&id, HistoryKind::WebScan, &scan.final_url, scan.scanned_at, &scan)?;
         Ok(Stored { id, value: scan })

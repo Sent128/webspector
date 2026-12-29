@@ -11,9 +11,10 @@ It only reads. It never edits your files, never deploys, and never sends anythin
 ## What it does
 
 - **Scans a website passively**: security headers, TLS and certificate, cookies, CORS and response time, with a rate limit.
+- **Tests for vulnerabilities, when you turn it on**: an opt-in active scan crawls the site and probes parameters for reflected XSS and database errors. It is off by default, asks you to confirm you own the host, and stays non-destructive. It only sends GET requests, never submits a form or a login, and never sends anything that changes data.
 - **Reads logs** from files, Sentry, Datadog, CloudWatch, Jaeger and OpenTelemetry (OTLP) files, and merges repeated errors.
-- **Reads a codebase** from a local folder, GitHub or GitLab: Dockerfile, Compose, Kubernetes, Terraform, nginx and lockfiles. It draws the system and checks dependencies against [OSV.dev](https://osv.dev) when you ask.
-- **Diagnoses with AI** through three agents: root causes, architecture and security. Reports export to Markdown, JSON, PDF and `.patch` files.
+- **Reads a codebase** from a local folder, GitHub or GitLab: Dockerfile, Compose, Kubernetes, Terraform, nginx and lockfiles (npm, Cargo, yarn, pnpm, Poetry, uv). It draws the system and checks dependencies against [OSV.dev](https://osv.dev) when you ask.
+- **Diagnoses with AI** through four agents: root causes, code review, architecture and security. Code review reads the source and finds likely bugs without needing logs. Reports export to Markdown, JSON, PDF and `.patch` files.
 - **Works in English and Thai.** Switch at the bottom of the sidebar. Saved scans and app messages follow the switch. AI answers stay in the language they were written in.
 
 | Root causes with evidence | The system, drawn from config files |
@@ -90,7 +91,8 @@ These checks show that the evidence is real. They cannot show that the conclusio
 - Redaction uses patterns, checksums and entropy, so it can miss a secret that looks like ordinary text. Read the preview, and add your own rules in Settings.
 - Web scan results are stored on your computer as the server sent them and are only redacted when a preview is built. The database can therefore hold sensitive URLs or headers.
 - The TLS check covers versions 1.2 and 1.3. It cannot test 1.0 and 1.1.
-- Lockfiles from yarn, pnpm, Poetry and uv, and Helm templates, are not read.
+- Lockfiles from bun and Pipfile, and Helm templates, are not read.
+- The active scan is a light, non-destructive check, not a full penetration test. It reports only reflected XSS, error-based SQL injection and a few exposed paths, and it does not submit forms or test logged-in flows.
 - Embeddings for code search use the redacted source of the whole workspace, so they only run on an Ollama server in your network.
 - The connectors to Sentry, Datadog, CloudWatch, Jaeger, GitHub and GitLab, and the cloud AI providers, are tested against simulated servers, not real accounts.
 

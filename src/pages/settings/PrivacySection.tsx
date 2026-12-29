@@ -23,6 +23,17 @@ export function PrivacySection({ draft, edit }: SectionProps) {
             </span>
           </label>
         </Section>
+        <Section title={t("Active scanning")}>
+          <label className="flex items-start gap-3">
+            <input type="checkbox" role="switch" className="mt-[3px]" checked={draft.activeScan} onChange={(e) => edit({ activeScan: e.target.checked })} />
+            <span>
+              <span className="block font-medium">{t("Let the Web scan page send test requests to a site")}</span>
+              <span className="block text-sm text-ink-2">
+                {t("When this is on, the Web scan page can run an active scan that crawls pages and probes parameters for reflected XSS and database errors. The probes are non-destructive: no form is submitted, no login is tried, and nothing that changes data is sent. Only scan a site you are allowed to test. Each run asks you to confirm you are authorized")}
+              </span>
+            </span>
+          </label>
+        </Section>
         <Section
           title={t("Extra redaction rules")}
           actions={

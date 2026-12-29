@@ -1,6 +1,7 @@
 //! Passive web scan (spec 4.1). Sends only plain GET requests for the URL the user gave and the
 //! pages it redirects to.
 
+mod active;
 mod parse;
 mod rules;
 mod tls;
@@ -26,7 +27,7 @@ const FOREIGN_ORIGIN: &str = "https://webspector.invalid";
 /// A scan that stops at an untrusted certificate sends nothing over that connection. It returns
 /// the TLS description and its findings with `status` 0, an empty `http_version`, and no headers
 /// or timing samples.
-pub async fn scan(net: &Net, url: &str) -> Result<WebScan> {
+pub async fn scan(net: &Net, url: &str, active_for: Option<&str>) -> Result<WebScan> {
     let start = parse_url(url)?;
     let scanned_at = Utc::now();
     let mut current = start.clone();
@@ -121,7 +122,7 @@ pub async fn scan(net: &Net, url: &str) -> Result<WebScan> {
         found.evidence = found.evidence.take().map(|e| parse::mask_text(&e));
     }
     findings.sort_by_key(|f| f.severity);
-    Ok(WebScan {
+    let mut scan = WebScan {
         url: mask_url(&start),
         final_url,
         scanned_at,
@@ -135,7 +136,28 @@ pub async fn scan(net: &Net, url: &str) -> Result<WebScan> {
         timing,
         findings,
         request_count,
-    })
+        active: None,
+    };
+    // The active scan starts from where the passive one ended, so it probes the real app rather
+    // than a redirector in front of it, but only while that is still the host the user authorized.
+    if let Some(host) = active_for {
+        scan.active = Some(if current.host_str().is_some_and(|h| h.eq_ignore_ascii_case(host)) {
+            let (extra, report) = active::run(net, &current, host).await?;
+            scan.findings.extend(extra);
+            scan.findings.sort_by_key(|f| f.severity);
+            scan.request_count += report.request_count;
+            report
+        } else {
+            crate::types::ActiveScanReport {
+                authorized_host: host.to_owned(),
+                pages_crawled: 0,
+                params_tested: 0,
+                request_count: 0,
+                warnings: vec![tr!("The site redirected to another host, which the active scan was not allowed for, so it was skipped")],
+            }
+        });
+    }
+    Ok(scan)
 }
 
 struct Page {

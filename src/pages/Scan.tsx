@@ -1,22 +1,33 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Findings } from "../components/Findings";
 import { HistoryPicker } from "../components/HistoryPicker";
 import { ActionError, Button, Empty, Facts, Field, Loaded, Loading, Notice, PageHeader, Section } from "../components/ui";
 import { useAction } from "../hooks/useAction";
 import { useApp } from "../hooks/useApp";
 import { useResource } from "../hooks/useResource";
-import { formatBytes, formatDate, formatDateTime, formatMs, normalizeUrl } from "../lib/format";
+import { formatBytes, formatCount, formatDate, formatDateTime, formatMs, normalizeUrl } from "../lib/format";
 import { t, tn } from "../lib/i18n";
 import { ipc } from "../lib/ipc";
+import type { Route } from "../lib/nav";
+import type { ActiveScanReport } from "../types/generated/ActiveScanReport";
+import type { Settings } from "../types/generated/Settings";
 import type { TimingInfo } from "../types/generated/TimingInfo";
 import type { TlsInfo } from "../types/generated/TlsInfo";
 import type { WebScan } from "../types/generated/WebScan";
 
+function hostOf(url: string): string | null {
+  try {
+    return new URL(normalizeUrl(url)).hostname || null;
+  } catch {
+    return null;
+  }
+}
+
 export function Scan() {
-  const { open, go, show, reloadHistory } = useApp();
+  const { open, go, show, reloadHistory, settings } = useApp();
   const [url, setUrl] = useState("");
-  const scan = useAction(async (target: string) => {
-    const { id } = await ipc.scanWeb(target);
+  const scan = useAction(async (target: string, host: string | null) => {
+    const { id } = await ipc.scanWeb(target, host);
     reloadHistory();
     show({ page: "scan", id });
   });
@@ -30,7 +41,7 @@ export function Scan() {
           e.preventDefault();
           const target = normalizeUrl(url);
           setUrl(target);
-          scan.start(target);
+          scan.start(target, null);
         }}
       >
         <Field label="URL" className="min-w-72 flex-1">
@@ -43,6 +54,7 @@ export function Scan() {
         </Button>
         <HistoryPicker kind="webScan" label={t("Earlier scans")} value={open.scanId} onPick={(id) => go({ page: "scan", id })} className="w-72" />
       </form>
+      <ActiveScanControl settings={settings} url={url} busy={scan.running} onRun={(host) => scan.start(normalizeUrl(url), host)} go={go} />
       <div className="space-y-6">
         <ActionError state={scan.state} />
         {scan.running ? (
@@ -54,6 +66,63 @@ export function Scan() {
         )}
       </div>
     </>
+  );
+}
+
+function ActiveScanControl({ settings, url, busy, onRun, go }: { settings: Settings; url: string; busy: boolean; onRun: (host: string) => void; go: (route: Route) => void }) {
+  const [owned, setOwned] = useState(false);
+  const host = hostOf(url);
+  // Re-confirm authorization whenever the target host changes.
+  useEffect(() => setOwned(false), [host]);
+  if (!settings.activeScan) {
+    return (
+      <p className="mb-8 -mt-4 text-sm text-ink-2">
+        {t("To test a site you own for vulnerabilities, turn on active scanning in")}{" "}
+        <button type="button" className="link" onClick={() => go({ page: "settings", section: "privacy" })}>
+          {t("Settings")}
+        </button>
+        .
+      </p>
+    );
+  }
+  return (
+    <div className="mb-8 -mt-4 space-y-3 border border-warn-line bg-warn-bg p-4">
+      <div>
+        <p className="font-semibold">{t("Active scan")}</p>
+        <p className="max-w-[78ch] text-sm">
+          {t("Sends test requests to the site: it crawls pages and probes parameters for reflected XSS and database errors. It never submits a form, logs in, or sends anything that changes data. Only run it on a site you are allowed to test")}
+        </p>
+      </div>
+      <label className="flex items-start gap-3 text-sm">
+        <input type="checkbox" className="mt-[3px]" checked={owned} disabled={host === null} onChange={(e) => setOwned(e.target.checked)} />
+        <span>{host ? t("I am authorized to actively test {host}", { host }) : t("Enter a URL above first")}</span>
+      </label>
+      <Button variant="primary" busy={busy} disabled={!owned || host === null} onClick={() => host && onRun(host)}>
+        {busy ? t("Scanning") : t("Run active scan")}
+      </Button>
+    </div>
+  );
+}
+
+function ActiveReport({ report }: { report: ActiveScanReport }) {
+  return (
+    <div className="mb-6 border-l-4 border-warn-line bg-warn-bg px-4 py-3 text-sm">
+      <p className="font-semibold">{t("Active scan ran on {host}", { host: report.authorizedHost })}</p>
+      <p className="text-ink-2 tabular-nums">
+        {t("Crawled {pages} pages, tested {params} parameters, sent {requests} active requests", {
+          pages: formatCount(report.pagesCrawled),
+          params: formatCount(report.paramsTested),
+          requests: formatCount(report.requestCount),
+        })}
+      </p>
+      {report.warnings.length > 0 && (
+        <ul className="mt-1 list-inside list-disc text-ink-2">
+          {report.warnings.map((w, i) => (
+            <li key={i}>{t(w)}</li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -87,6 +156,7 @@ function ScanDetail({ id, scan }: { id: string; scan: WebScan }) {
         </div>
         <Button onClick={diagnose}>{t("Let AI rank the risks")}</Button>
       </div>
+      {scan.active && <ActiveReport report={scan.active} />}
       <div className="grid gap-x-10 min-[1160px]:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div className="min-w-0">
           <Section title="Findings" meta={tn(scan.findings.length, "{count} finding", "{count} findings")}>

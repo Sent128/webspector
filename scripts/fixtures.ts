@@ -45,6 +45,7 @@ const settings: Settings = {
   ollamaUrl: "http://127.0.0.1:11434",
   openAiCompatibleUrl: "http://127.0.0.1:1234/v1",
   offline: false,
+  activeScan: false,
   language: "english",
   customRules: [{ name: "Customer number", pattern: "CUST-\\d{6}" }],
   maxPayloadTokens: 24000,
@@ -183,8 +184,19 @@ const scan: WebScan = {
       remediation: msg("Hide the version, such as with server_tokens off in nginx, or remove X-Powered-By"),
       location: "https://www.siamcart.example/th",
     },
+    {
+      rule: "active.xss.reflected",
+      severity: "high",
+      category: "injection",
+      title: msg("A parameter is reflected without escaping"),
+      detail: msg("The value of {param} comes back in the page with the characters < > and quotes left as they are, so injected HTML or script could run (reflected XSS)", { param: "`q`" }),
+      evidence: "q",
+      remediation: msg("Escape the value for the HTML context when it is written out, and add a Content-Security-Policy"),
+      location: "https://www.siamcart.example/th/search?q=***",
+    },
   ],
-  requestCount: 7,
+  requestCount: 48,
+  active: { authorizedHost: "www.siamcart.example", pagesCrawled: 12, paramsTested: 4, requestCount: 41, warnings: [] },
 };
 
 const sample = `2026-12-29T03:14:07.221Z ERROR [checkout-api] TypeError: Cannot read properties of null (reading 'amount')
@@ -569,6 +581,7 @@ const untrustedScan: WebScan = {
     },
   ],
   requestCount: 0,
+  active: null,
 };
 
 const history: HistoryItem[] = [

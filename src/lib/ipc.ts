@@ -38,7 +38,8 @@ export const ipc = {
   /** Asks the provider which scopes the stored token has. `baseUrl` is for self-hosted Sentry or GitLab. */
   checkToken: (slot: SecretSlot, baseUrl: string | null) => invoke<TokenCheck>("check_token", { slot, baseUrl }),
 
-  scanWeb: (url: string) => invoke<Stored<WebScan>>("scan_web", { url }),
+  /** `authorizedHost` runs the opt-in active scan, and must be the host the user confirmed owning. */
+  scanWeb: (url: string, authorizedHost: string | null = null) => invoke<Stored<WebScan>>("scan_web", { url, authorizedHost }),
   importLogFile: (path: string) => invoke<LogBatch>("import_log_file", { path }),
   fetchLogs: (connector: ConnectorConfig, hours: number) => invoke<LogBatch>("fetch_logs", { connector, hours }),
 
