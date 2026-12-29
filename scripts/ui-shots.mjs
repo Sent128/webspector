@@ -463,7 +463,7 @@ const runs = [
   ["bundle", (b) => walkBundle(b)],
 ];
 async function inOwnBrowser([name, walk], i) {
-  const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, userDataDir: path.join(profile, String(i)), args: ["--no-first-run", "--force-color-profile=srgb"] });
+  const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, userDataDir: path.join(profile, String(i)), args: ["--no-first-run", "--force-color-profile=srgb", ...(process.env.CI ? ["--no-sandbox"] : [])] });
   try {
     await walk(browser);
   } catch (e) {

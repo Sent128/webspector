@@ -1,37 +1,39 @@
 # Technical Specification: AI Production Diagnostic Desktop App
 
-## 1. ภาพรวมโปรเจกต์ (Project Overview)
+This is the specification the project started from, translated from the [Thai original](spec.th.md). The [README](README.md) describes what the app does today.
 
-### 1.1 วิสัยทัศน์และเป้าหมาย (Vision & Goal)
-พัฒนา **Desktop Application** สำหรับวิศวกรซอฟต์แวร์, DevOps และ Security Engineer เพื่อใช้ AI ช่วยวินิจฉัย **โครงสร้างระบบ (Architecture), สาเหตุของบัค (Root-Cause Bug Analysis) และช่องโหว่ด้านความปลอดภัย (Security Posture)** ของระบบเว็บไซต์บน **Production** ได้อย่างรวดเร็ว แม่นยำ และปลอดภัย
+## 1. Project Overview
 
-### 1.2 หลักการออกแบบหลัก (Core Principles)
-* **Passive & Read-Only by Default:** แอปจะทำงานแบบอ่านข้อมูลอย่างเดียว (Read-Only) และตรวจสอบเชิงรับ (Passive) เท่านั้น เพื่อไม่ให้กระทบต่อเสถียรภาพ (Availability) หรือประสิทธิภาพ (Performance) ของระบบ Production
-* **Privacy-First & Zero-Trust:** ข้อมูลสำคัญ (PII, API Keys, Tokens, Passwords) ต้องถูกคัดกรอง (Redaction/Scrubbing) ที่เครื่องผู้ใช้ (Local) เสมอก่อนส่งไปยัง Cloud LLM และต้องรองรับการใช้งาน Local LLM แบบ 100% Offline
-* **Human-in-the-Loop:** AI ทำหน้าที่วิเคราะห์ อธิบายต้นตอ และเสนอแนวทางแก้ไข (Code Patch / Config Diff) เท่านั้น **ห้าม** ให้แอปทำการแก้ไขหรือ Deploy ขึ้น Production โดยอัตโนมัติ
+### 1.1 Vision & Goal
+Build a **desktop application** for software engineers, DevOps and security engineers that uses AI to diagnose the **architecture, root causes of bugs and security posture** of a web system in **production** quickly, accurately and safely.
 
----
-
-## 2. กลุ่มผู้ใช้งานและกรณีการใช้งาน (Target Users & Use Cases)
-* **Software Engineers / Tech Leads:** ใช้เทียบ Error Logs/Stack Traces จาก Production กับ Source Code เพื่อหาต้นตอของบัคและคอขวดของระบบได้เร็วขึ้น
-* **DevOps / SRE:** ใช้ตรวจสอบโครงสร้างระบบ, Service Dependency, Slow Queries และความผิดพลาดของการตั้งค่า Infrastructure (IaC/Config)
-* **Security Engineers (AppSec):** ใช้ตรวจสอบ Security Posture แบบ Passive (HTTP Headers, TLS/SSL, CORS, IAM/Cloud Misconfiguration, Dependency Vulnerabilities)
+### 1.2 Core Principles
+* **Passive & Read-Only by Default:** The app only reads data and only checks passively, so it does not affect the availability or performance of the production system.
+* **Privacy-First & Zero-Trust:** Sensitive data (PII, API keys, tokens, passwords) must always be redacted on the user's own computer before anything goes to a cloud LLM. The app must also support a local LLM that works 100% offline.
+* **Human-in-the-Loop:** The AI only analyzes, explains root causes and proposes fixes (code patch / config diff). The app **must not** change or deploy anything to production automatically.
 
 ---
 
-## 3. สถาปัตยกรรมระบบและเทคโนโลยี (System Architecture & Tech Stack)
+## 2. Target Users & Use Cases
+* **Software Engineers / Tech Leads:** Compare error logs and stack traces from production with the source code, to find root causes and bottlenecks faster.
+* **DevOps / SRE:** Check the system structure, service dependencies, slow queries and mistakes in infrastructure settings (IaC/config).
+* **Security Engineers (AppSec):** Check the security posture passively (HTTP headers, TLS/SSL, CORS, IAM/cloud misconfiguration, dependency vulnerabilities).
+
+---
+
+## 3. System Architecture & Tech Stack
 
 ### 3.1 Recommended Tech Stack
-* **Desktop Framework:** **Tauri v2** (Rust Backend + Web Frontend)
-  * *เหตุผล:* กินทรัพยากรเครื่องน้อย ไฟล์ติดตั้งขนาดเล็ก และจัดการความปลอดภัยระดับ OS (Keychain, Sandboxing) ได้ดีกว่า Electron
+* **Desktop Framework:** **Tauri v2** (Rust backend + web frontend)
+  * *Reason:* It uses fewer resources, has smaller installers, and handles OS-level security (keychain, sandboxing) better than Electron.
 * **Frontend:** React + TypeScript + Tailwind CSS + Vite
-  * **Visualization:** React Flow หรือ Mermaid.js (สำหรับวาด Architecture & Dependency Map)
-* **Backend Core (Local):** Rust (จัดการ HTTP/API Collectors, File System Access, PII Scrubbing Engine, SQLite Storage)
-* **Local Storage:** SQLite (เก็บประวัติการสแกน, Cache, Metadata) + Local Vector Store (เช่น `sqlite-vec` หรือ LanceDB สำหรับทำ RAG กับ Source Code)
-* **Credential Management:** OS Native Keychain (`keyring` crate สำหรับ macOS Keychain, Windows Credential Manager, Linux Secret Service)
+  * **Visualization:** React Flow or Mermaid.js (to draw the architecture and dependency map)
+* **Backend Core (Local):** Rust (HTTP/API collectors, file system access, PII scrubbing engine, SQLite storage)
+* **Local Storage:** SQLite (scan history, cache, metadata) + a local vector store (such as `sqlite-vec` or LanceDB, for RAG over source code)
+* **Credential Management:** The OS native keychain (the `keyring` crate for macOS Keychain, Windows Credential Manager and Linux Secret Service)
 * **AI / LLM Integration:**
-  * Cloud LLM APIs (Gemini, OpenAI, Anthropic) ผ่าน Unified LLM Gateway
-  * Local LLM (Ollama, LM Studio, vLLM) สำหรับองค์กรที่ห้ามส่งข้อมูลออกนอกเครือข่าย
+  * Cloud LLM APIs (Gemini, OpenAI, Anthropic) through a unified LLM gateway
+  * Local LLMs (Ollama, LM Studio, vLLM) for organizations that may not send data outside their network
 
 ### 3.2 High-Level Architecture Flow
 ```text
@@ -63,53 +65,53 @@
 
 ---
 
-## 4. ความสามารถหลักของระบบ (Functional Requirements)
+## 4. Functional Requirements
 
 ### 4.1 Passive Web & Endpoint Diagnostics
-* รับ URL ของเว็บไซต์ Production เพื่อตรวจสอบแบบ Passive:
-  * **HTTP Security Headers:** ตรวจสอบ CSP, HSTS, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy
-  * **TLS/SSL & Certificate:** ตรวจสอบเวอร์ชัน TLS, Cipher Suites และวันหมดอายุของ Certificate
-  * **CORS & Cookie Security:** ตรวจสอบการตั้งค่า `HttpOnly`, `Secure`, `SameSite` และนโยบาย CORS
-  * **Basic Performance Metrics:** วัดค่า TTFB และ Response Time พื้นฐานโดยจำกัด Rate Limit ไม่ให้ยิง Request ถี่เกินไป
+* Take the URL of a production website and check it passively:
+  * **HTTP Security Headers:** CSP, HSTS, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy
+  * **TLS/SSL & Certificate:** TLS version, cipher suites and the certificate's expiry date
+  * **CORS & Cookie Security:** The `HttpOnly`, `Secure` and `SameSite` settings, and the CORS policy
+  * **Basic Performance Metrics:** Measure TTFB and basic response time, with a rate limit so requests are not sent too often
 
 ### 4.2 Observability & Log Ingestion (Read-Only)
-* เชื่อมต่อ API แบบ Read-Only เพื่อดึง Error Logs, Stack Traces และ Metrics จาก:
+* Connect to read-only APIs to fetch error logs, stack traces and metrics from:
   * Sentry, Datadog, AWS CloudWatch, OpenTelemetry (OTLP/Jaeger)
-  * รองรับการนำเข้าไฟล์ Log ในเครื่อง (`.log`, `.json`, Slow Query Log)
-* **Local Pre-processing:** ทำ Log Deduplication (รวม Error ที่ซ้ำกัน) และกรองเฉพาะ Error ระดับ `WARN`/`ERROR`/`5xx` ก่อนส่งให้ AI เพื่อประหยัด Token และควบคุมบริบท
+  * Local log files can be imported too (`.log`, `.json`, slow query logs)
+* **Local Pre-processing:** Deduplicate logs (merge repeated errors) and keep only `WARN`/`ERROR`/`5xx` before sending to AI, to save tokens and control the context
 
 ### 4.3 Source Code & Infrastructure Context
-* เชื่อมต่อกับ Local Git Repository หรือ GitHub/GitLab (Read-Only Token)
-* อ่านไฟล์ Infrastructure & Config เพื่อวิเคราะห์โครงสร้างระบบ เช่น `Dockerfile`, `docker-compose.yml`, Kubernetes Manifests, Terraform (`.tf`), `nginx.conf`, `package.json` / `Cargo.toml` / `requirements.txt`
+* Connect to a local Git repository, or to GitHub/GitLab (read-only token)
+* Read infrastructure and config files to analyze the system's structure, such as `Dockerfile`, `docker-compose.yml`, Kubernetes manifests, Terraform (`.tf`), `nginx.conf`, `package.json` / `Cargo.toml` / `requirements.txt`
 
 ### 4.4 Privacy & Sanitization Gateway (Mandatory)
-* ก่อนส่งข้อมูลใดๆ ออกไปยัง Cloud LLM ระบบต้องผ่านชั้นกรองข้อมูลอัตโนมัติ:
-  * **Secret Scrubbing:** ตรวจจับและแทนที่ API Keys, AWS Credentials, JWT, Private Keys, Connection Strings ด้วย Placeholder (เช่น `[REDACTED_API_KEY]`)
-  * **PII Redaction:** ซ่อนอีเมล, เบอร์โทรศัพท์, IP Address ภายใน, เลขบัตรประชาชน/บัตรเครดิต
-  * **Preview Before Send:** มีโหมดให้ผู้ใช้ตรวจสอบ Payload ที่ผ่านการกรองแล้วก่อนกดส่งให้ AI
+* Before any data goes to a cloud LLM, it must pass an automatic filter:
+  * **Secret Scrubbing:** Detect API keys, AWS credentials, JWTs, private keys and connection strings, and replace them with a placeholder (such as `[REDACTED_API_KEY]`)
+  * **PII Redaction:** Hide emails, phone numbers, internal IP addresses, and national ID and credit card numbers
+  * **Preview Before Send:** A mode that lets the user check the filtered payload before sending it to AI
 
 ### 4.5 AI Diagnostic Engine (Specialist Agents)
-แยก Prompt Pipeline ออกเป็น 3 บทบาทหลักเพื่อให้ได้ผลลัพธ์ที่แม่นยำ:
-1. **Architecture Mapper Agent:** วิเคราะห์ Config, Traces และโครงสร้างโฟลเดอร์ เพื่อสร้างแผนผังสถาปัตยกรรม (Mermaid/Graph) พร้อมระบุจุดคอขวด (Bottlenecks) และ Single Point of Failure
-2. **Bug Triager Agent:** จับคู่ Error Stack Trace จาก Production เข้ากับโค้ดจริงใน Git Repo และ Commit ล่าสุด เพื่ออธิบาย Root Cause และสร้าง Code Patch แนะนำ
-3. **Defensive Security Auditor Agent:** ตรวจสอบความเสี่ยงจาก Passive Scan, Config Misconfiguration และ Dependency Versions พร้อมจัดลำดับความรุนแรง (Critical / High / Medium / Low)
+Split the prompt pipeline into 3 main roles for accurate results:
+1. **Architecture Mapper Agent:** Analyzes config, traces and the folder structure to draw an architecture diagram (Mermaid/graph), and points out bottlenecks and single points of failure
+2. **Bug Triager Agent:** Matches error stack traces from production with the real code in the Git repo and the latest commits, to explain the root cause and suggest a code patch
+3. **Defensive Security Auditor Agent:** Checks the risks from the passive scan, config misconfiguration and dependency versions, and ranks their severity (Critical / High / Medium / Low)
 
 ### 4.6 Reporting & Actionable Output
-* แสดงผลเป็น Interactive Dashboard พร้อมกราฟโครงสร้างระบบ
-* แสดง Code/Config Diff สำหรับคำแนะนำการแก้ไข สามารถกด Copy หรือ Export เป็นไฟล์ Patch / Markdown Report / JSON ได้
+* Show results as an interactive dashboard with a graph of the system
+* Show a code/config diff for each suggested fix, with a copy button and export to a patch file, Markdown report or JSON
 
 ---
 
-## 5. ข้อกำหนดด้านความปลอดภัยและประสิทธิภาพ (Non-Functional Requirements)
+## 5. Non-Functional Requirements
 
-* **Least Privilege:** แอปต้องแจ้งเตือนและตรวจสอบ Scope ของ Token ที่ผู้ใช้กรอก หากพบว่ามีสิทธิ์ Write/Admin ควรแสดงคำเตือน (Warning)
-* **Secure Credential Storage:** ห้ามบันทึก API Key หรือ Token ลงไฟล์ Plaintext หรือ LocalStorage เด็ดขาด ต้องเก็บผ่าน OS Keychain เท่านั้น
-* **Rate Limiting & Circuit Breaker:** จำกัดจำนวน Request ที่ยิงไปยัง Production URL และ Observability APIs เพื่อป้องกันการไปชน WAF หรือสร้างภาระให้ระบบ
-* **Offline / Local Mode:** ฟีเจอร์การสแกนไฟล์ Local, การกรอง PII และการวิเคราะห์ผ่าน Ollama ต้องทำงานได้แม้ไม่มีอินเทอร์เน็ต
+* **Least Privilege:** The app must check the scope of each token the user enters, and warn when it has write or admin rights
+* **Secure Credential Storage:** Never save an API key or token in a plaintext file or LocalStorage. Use only the OS keychain
+* **Rate Limiting & Circuit Breaker:** Limit the number of requests to production URLs and observability APIs, to avoid tripping a WAF or adding load
+* **Offline / Local Mode:** Scanning local files, redacting PII and analyzing with Ollama must work without an internet connection
 
 ---
 
-## 6. โครงสร้างโปรเจกต์ที่แนะนำ (Proposed Directory Structure)
+## 6. Proposed Directory Structure
 
 ```text
 ai-prod-diagnostics/
@@ -129,23 +131,23 @@ ai-prod-diagnostics/
 │   ├── Cargo.toml
 │   └── tauri.conf.json
 ├── docs/
-│   └── spec.md                   # เอกสารฉบับนี้
+│   └── spec.md                   # This document
 └── package.json
 ```
 
 ---
 
-## 7. แผนการพัฒนาแบบแบ่งระยะ (MVP Roadmap)
+## 7. MVP Roadmap
 
 * **Phase 1: Core Foundation & Passive Web Audit (Weeks 1–2)**
-  * ตั้งค่าโปรเจกต์ Tauri + React + Tailwind + OS Keychain
-  * สร้างโมดูล Passive Web Scanner (Headers, TLS, Cookies) และระบบนำเข้าไฟล์ Log ในเครื่อง
-  * สร้าง Sanitization Gateway (Regex-based Secret/PII Scrubbing)
+  * Set up the project with Tauri + React + Tailwind + the OS keychain
+  * Build the passive web scanner (headers, TLS, cookies) and local log file import
+  * Build the sanitization gateway (regex-based secret/PII scrubbing)
 * **Phase 2: AI Engine & Local Code Context (Weeks 3–4)**
-  * เชื่อมต่อ LLM Gateway (รองรับทั้ง Cloud API และ Ollama)
-  * เพิ่มการอ่าน Local Git Repository เพื่อให้ AI จับคู่ Error Log กับ Source Code และสร้างรายงานสรุป + Patch Diff
+  * Connect the LLM gateway (cloud APIs and Ollama)
+  * Read a local Git repository, so AI can match error logs with source code and write a summary report + patch diff
 * **Phase 3: Production Integrations & Architecture Mapping (Weeks 5–6)**
-  * เชื่อมต่อ Read-Only API กับ Sentry / CloudWatch / OpenTelemetry
-  * เพิ่มตัวอ่านไฟล์ IaC (`Dockerfile`, `nginx.conf`, Terraform) และวาด Architecture Diagram อัตโนมัติ
+  * Connect read-only APIs of Sentry / CloudWatch / OpenTelemetry
+  * Read IaC files (`Dockerfile`, `nginx.conf`, Terraform) and draw the architecture diagram automatically
 * **Phase 4: Hardening & Polish (Weeks 7–8)**
-  * เพิ่มโหมด Preview Payload ก่อนส่ง AI, ระบบ Export รายงาน (Markdown/PDF/JSON) และปรับแต่ง UI/UX
+  * Add the payload preview before sending to AI, report export (Markdown/PDF/JSON), and polish the UI/UX

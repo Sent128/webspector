@@ -1,0 +1,2 @@
+# The same bytes on every system, so tests and generated types compare equal on Windows.
+* text=auto eol=lf

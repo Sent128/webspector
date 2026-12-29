@@ -2,7 +2,12 @@
 name = "webspector"
 version = "0.1.0"
 edition = "2024"
-description = "AI Production Diagnostic Desktop App (read-only, privacy-first)"
+description = "Read-only desktop app that diagnoses web systems in production with AI"
+license = "MIT"
+repository = "https://github.com/Sent128/webspector"
+rust-version = "1.97"
+# An app, not a library for crates.io.
+publish = false
 
 [lib]
 name = "webspector_lib"

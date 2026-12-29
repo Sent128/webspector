@@ -1,69 +1,103 @@
 # Webspector
 
-แอปเดสก์ท็อปสำหรับวินิจฉัยระบบเว็บบน production ด้วย AI ทั้งสถาปัตยกรรม ต้นตอของบัค และช่องโหว่ด้านความปลอดภัย
-แอปอ่านข้อมูลอย่างเดียว ไม่แก้ไฟล์ใน workspace และไม่ deploy อะไรให้ รายละเอียดข้อกำหนดอยู่ใน [spec.md](spec.md)
+[ภาษาไทย](README.th.md)
 
-## เริ่มใช้งาน
+Webspector is a desktop app that helps engineers find out what is wrong with a web system in production. It collects evidence from the live site, logs and source code, removes secrets on your computer, and asks an AI model of your choice to explain root causes, architecture weak points and security risks.
 
-ต้องมี Node.js 22 ขึ้นไป, Rust 1.94.1 ขึ้นไป และ [เครื่องมือ build ของ Tauri](https://v2.tauri.app/start/prerequisites/) ตามระบบปฏิบัติการ
+It only reads. It never edits your files, never deploys, and never sends anything to AI until you have seen the full text and pressed send.
+
+![The payload, with secrets replaced, before it is sent](docs/images/preview.webp)
+
+## What it does
+
+- **Scans a website passively**: security headers, TLS and certificate, cookies, CORS and response time, with a rate limit.
+- **Reads logs** from files, Sentry, Datadog, CloudWatch, Jaeger and OpenTelemetry (OTLP) files, and merges repeated errors.
+- **Reads a codebase** from a local folder, GitHub or GitLab: Dockerfile, Compose, Kubernetes, Terraform, nginx and lockfiles. It draws the system and checks dependencies against [OSV.dev](https://osv.dev) when you ask.
+- **Diagnoses with AI** through three agents: root causes, architecture and security. Reports export to Markdown, JSON, PDF and `.patch` files.
+- **Works in English and Thai.** Switch at the bottom of the sidebar. Saved scans and app messages follow the switch. AI answers stay in the language they were written in.
+
+| Root causes with evidence | The system, drawn from config files |
+| --- | --- |
+| ![A report](docs/images/report.webp) | ![A diagram](docs/images/workspace.webp) |
+
+## Install
+
+Download a build from [Releases](https://github.com/Sent128/webspector/releases). The builds are not signed with a paid certificate, so the system warns you the first time:
+
+- **macOS**: open the app once, then go to System Settings > Privacy & Security and choose **Open Anyway**. After an update, macOS asks again whether the app may use the keychain.
+- **Windows**: choose **More info**, then **Run anyway**.
+- **Linux**: tokens need a Secret Service, such as GNOME Keyring or KWallet.
+
+The app has been used on macOS. Windows and Linux builds pass the same automated tests, but nobody has tried their windows by hand yet. Reports are welcome.
+
+### Build from source
+
+You need Node.js 22 or newer, Rust 1.97 or newer, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your system.
 
 ```sh
 npm install
-npm run tauri dev      # เปิดแอปแบบพัฒนา
-npm run tauri build    # สร้างไฟล์ติดตั้งใน src-tauri/target/release/bundle
+npm run tauri dev      # run the app for development
+npm run tauri build    # write installers to src-tauri/target/release/bundle
 ```
 
-ถ้าเจอ `cargo: command not found` ให้รัน `. "$HOME/.cargo/env"` ก่อน
+## Choose a model
 
-ครั้งแรกให้เปิดหน้า **ตั้งค่า** แล้วเลือกโมเดล ค่าเริ่มต้นคือ Ollama ในเครื่อง ซึ่งไม่ส่งข้อมูลออกนอกเครื่อง
+Open **Settings** and choose a provider. The default is [Ollama](https://ollama.com) on your own computer, which keeps all data there.
 
-## ข้อมูลเดินทางอย่างไร
+```sh
+ollama pull gemma4
+```
 
-1. **Collectors** ดึงข้อมูลแบบอ่านอย่างเดียวจากเว็บ, Sentry, Datadog, CloudWatch, Jaeger, ไฟล์ log/OTLP และ source code ส่วน metrics มาจาก Datadog, CloudWatch และไฟล์ OTLP
-2. **Sanitizer** แทนความลับและข้อมูลส่วนบุคคลด้วย placeholder เช่น `[REDACTED_EMAIL:3fa9]` ค่าเดิมค่าเดียวกันได้รหัสเดียวกันภายในการเปิดแอปแต่ละครั้ง
-3. **พรีวิว** แสดงข้อความทั้งหมดที่จะส่ง พร้อมปลายทาง ปุ่มส่งจะส่งข้อความชุดที่เห็นนั้นเท่านั้น
-4. **Agents** ตอบเป็น JSON ตาม schema แอปสร้าง diff เองจากไฟล์จริง จึงบอกได้ว่า patch ไหน apply ได้
+You can also use an OpenAI-compatible server (LM Studio, vLLM), Anthropic, OpenAI or Gemini. Cloud providers need an API key, which the app stores in the system keychain.
 
-LLM client รับได้เฉพาะ type `Sanitized` ซึ่งมีแต่ sanitizer ที่สร้างได้ โค้ดที่ข้ามขั้นตอนการกรองจึงคอมไพล์ไม่ผ่าน
+## Where your data goes
 
-## สิ่งที่ควรรู้ก่อนใช้
+1. **Collectors** read from the sources you choose.
+2. **The sanitizer** replaces secrets and personal data with tags such as `[REDACTED_EMAIL:3fa9]`. The model can still tell that two tags mean the same value.
+3. **The preview** shows the whole text, where it goes and what the provider does with it. The send button sends exactly that text.
+4. **The answer** comes back as structured data. The app checks it, builds diffs from your real files and saves the report on your computer.
 
-- การกรองใช้ regex, checksum และค่า entropy จึงอาจพลาดความลับที่ไม่มีรูปแบบชัดเจน ควรอ่านพรีวิวก่อนส่งไป cloud และเพิ่มกฎของทีมในหน้าตั้งค่าได้
-- การสร้าง embedding ส่ง source code ที่กรองแล้วทั้ง workspace แอปจึงยอมให้ทำเฉพาะกับ Ollama ในเครื่องหรือเครือข่ายภายใน
-- การตรวจ dependency ส่งชื่อ package และเวอร์ชันไปที่ OSV.dev และทำเมื่อกดปุ่มเท่านั้น
-- แอปทดสอบ TLS 1.2 และ 1.3 ได้ แต่ทดสอบ TLS 1.0 และ 1.1 ไม่ได้
-- token เก็บใน OS Keychain ส่วน log, ดัชนีโค้ด และผลวิเคราะห์ที่กรองแล้วเก็บใน SQLite ในเครื่อง
-- ผลสแกนเว็บเก็บใน SQLite ตามที่ server ตอบมาโดยไม่กรอง แล้วค่อยกรองตอนสร้างพรีวิว ไฟล์ฐานข้อมูลจึงอาจมี URL หรือ header ที่เป็นความลับ
+The model client only accepts text of the type `Sanitized`, which only the sanitizer can create. Code that skips the sanitizer does not compile.
 
-## โครงสร้างโค้ด
+### What providers keep
 
-| ที่อยู่ | หน้าที่ |
+No cloud provider lets an app switch off retention for a single request. So the app sends nothing to a provider until you choose, in Settings, what it may do with your data.
+
+| Provider | What its public policy says (December 2026) |
 | --- | --- |
-| `src/` | หน้าจอ React เรียก Rust ผ่าน `src/lib/ipc.ts` ที่เดียว |
-| `src/types/generated/` | type ที่สร้างจาก Rust ตอนรัน `cargo test` ห้ามแก้ด้วยมือ |
-| `src-tauri/src/net.rs` | ทางออกไปยังระบบ production: rate limit, circuit breaker, โหมด offline |
-| `src-tauri/src/collectors/` | ตัวเก็บข้อมูลและตัวอ่านไฟล์ config |
-| `src-tauri/src/sanitizer/` | กฎการกรองความลับและ PII |
-| `src-tauri/src/context/` | รวม error ที่ซ้ำ, จับคู่ stack frame กับโค้ด, ดัชนีค้นโค้ด |
-| `src-tauri/src/llm/` | ตัวเชื่อม Ollama, LM Studio/vLLM, Anthropic, OpenAI, Gemini |
-| `src-tauri/src/agents/` | prompt, ตัวสร้าง patch, ตัวส่งออกรายงาน |
-| `src-tauri/src/storage/` | SQLite และ OS Keychain |
-| `src-tauri/src/app.rs` | use case ทั้งหมดของแอป ไม่ผูกกับ Tauri จึงทดสอบได้ตรง ๆ |
+| Ollama or another server on your network | Data stays on your network |
+| Ollama models that run in its cloud | Not stored or logged |
+| Anthropic | Deleted within 30 days. Content flagged as misuse is kept for up to 2 years |
+| OpenAI | Kept for up to 30 days to detect abuse |
+| Gemini | Kept for 55 days to detect abuse. On the free tier, people may read it and Google uses it to improve its products |
 
-## ทดสอบ
+Anthropic, OpenAI and Google offer zero data retention to some organizations by agreement. If yours has one, say so in Settings. The app cannot check it. Some models, such as `claude-opus-5-6`, do not run under such an agreement, so the default is `claude-opus-5-5`.
 
-```sh
-npm run typecheck && npm test
-cd src-tauri && cargo test
-node scripts/ui-shots.mjs /tmp/shots   # เปิดทุกหน้าใน Chrome ด้วยข้อมูลจำลอง แล้วเก็บภาพ
-```
+Offline mode blocks every connection that leaves your network, including Ollama's cloud models.
 
-เทสต์ต่อไปนี้ใช้ของจริงภายนอก จึงไม่รันโดยอัตโนมัติ ให้รันจาก `src-tauri` หลัง `npm run build`
+## One standard for every model
 
-```sh
-# เปิดหน้าต่างแอปจริงบน macOS สแกนหนึ่งเว็บ แล้วเก็บภาพ
-cargo run --example window_check --features window-check -- /tmp/window https://example.com
+Models differ, so the app applies the same checks to every answer:
 
-# รัน agent ทั้งสามกับโมเดลใน Ollama ตั้ง AGENT=bug, arch หรือ security เพื่อรันทีละตัว
-MODEL=gemma4 EMBED=bge-m3 cargo test --test live_ollama -- --ignored --nocapture
-```
+- Each claim must quote its evidence. The app looks up every quote, code location, commit and component, and marks a claim when one does not exist.
+- Diffs are computed from the file on disk. A patch counts as applicable only if it fits and the file still parses afterwards.
+- If an Anthropic model declines a request, only a model of the same family may take over, with the same thinking and effort. The report names it.
+
+These checks show that the evidence is real. They cannot show that the conclusion is right, so review a report before you act on it.
+
+## Limits
+
+- Redaction uses patterns, checksums and entropy, so it can miss a secret that looks like ordinary text. Read the preview, and add your own rules in Settings.
+- Web scan results are stored on your computer as the server sent them and are only redacted when a preview is built. The database can therefore hold sensitive URLs or headers.
+- The TLS check covers versions 1.2 and 1.3. It cannot test 1.0 and 1.1.
+- Lockfiles from yarn, pnpm, Poetry and uv, and Helm templates, are not read.
+- Embeddings for code search use the redacted source of the whole workspace, so they only run on an Ollama server in your network.
+- The connectors to Sentry, Datadog, CloudWatch, Jaeger, GitHub and GitLab, and the cloud AI providers, are tested against simulated servers, not real accounts.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the code layout and tests, and [spec.md](spec.md) for the original specification. Report security problems as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](LICENSE)

@@ -48,6 +48,7 @@ mod macos {
     fn walk(window: &WebviewWindow, out: &std::path::Path, url: &str) {
         wait(window, "document.querySelector('.shell') !== null");
         js(window, "window.__bad = []; addEventListener('securitypolicyviolation', e => __bad.push('csp ' + e.violatedDirective + ' ' + e.blockedURI)); addEventListener('error', e => __bad.push(String(e.message))); addEventListener('unhandledrejection', e => __bad.push(String(e.reason))); 1");
+        wait(window, "document.body.innerText.includes('Start with what you have')");
         picture(window, out.join("1-dashboard.png"));
 
         open(window, "Web scan");
