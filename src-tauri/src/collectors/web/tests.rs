@@ -135,3 +135,15 @@ async fn live_example_com() {
     assert!(scan.tls.unwrap().trusted);
     assert_eq!((scan.request_count, scan.timing.samples.len()), (3, 3));
 }
+
+/// Run by hand: `cargo test --lib live_expired -- --ignored --nocapture`.
+#[tokio::test]
+#[ignore = "talks to the internet"]
+async fn live_expired_certificate_stops_before_http() {
+    let scan = scan(&Net::new(std::sync::Arc::default()), "https://expired.badssl.com").await.unwrap();
+    println!("{}", serde_json::to_string_pretty(&scan).unwrap());
+    let tls = scan.tls.unwrap();
+    assert!(!tls.trusted && tls.certificate.unwrap().days_until_expiry < 0);
+    assert_eq!((scan.status, scan.request_count), (0, 0));
+    assert!(scan.findings.iter().any(|f| f.severity == Severity::Critical));
+}
