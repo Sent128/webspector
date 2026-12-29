@@ -1,7 +1,9 @@
 import type { AgentKind } from "../types/generated/AgentKind";
 import type { AppError } from "../types/generated/AppError";
 import type { DiagnosisRequest } from "../types/generated/DiagnosisRequest";
+import type { Message } from "../types/generated/Message";
 import type { PayloadPreview } from "../types/generated/PayloadPreview";
+import { msg } from "./i18n";
 
 export interface LogPick {
   id: string;
@@ -95,7 +97,7 @@ export function diagnoseReducer(state: DiagnoseState, action: DiagnoseAction): D
 
 function expirePreview(state: DiagnoseState): DiagnoseState {
   if (state.step !== "preview" && state.step !== "preparing") return state;
-  return { step: "compose", draft: state.draft, error: { kind: "invalid", message: "ตั้งค่าหรือข้อมูลที่ใช้เปลี่ยนไปแล้ว สร้างพรีวิวใหม่ก่อนส่ง" } };
+  return { step: "compose", draft: state.draft, error: { kind: "invalid", message: msg("The settings or the data changed. Create a new preview before you send") } };
 }
 
 /** Returns the same object when nothing used `id`, because an untouched draft is recognised by identity. */
@@ -110,14 +112,14 @@ function withoutInput(draft: Draft, id: string): Draft {
 }
 
 /** Why the agent has nothing to work with, or null when the draft can be prepared. */
-export function missingInput(draft: Draft): string | null {
+export function missingInput(draft: Draft): Message | null {
   switch (draft.agent) {
     case "bugTriage":
-      return draft.logs.length === 0 ? "เลือก logs อย่างน้อย 1 ชุด" : null;
+      return draft.logs.length === 0 ? msg("Choose at least one set of logs") : null;
     case "architecture":
-      return draft.workspaceId === null && draft.logs.length === 0 ? "เลือก workspace หรือ logs ที่มี trace" : null;
+      return draft.workspaceId === null && draft.logs.length === 0 ? msg("Choose a workspace, or logs that have traces") : null;
     case "security":
-      return draft.workspaceId === null && draft.scanId === null ? "เลือกผลสแกนเว็บหรือ workspace" : null;
+      return draft.workspaceId === null && draft.scanId === null ? msg("Choose a web scan or a workspace") : null;
   }
 }
 

@@ -23,7 +23,7 @@ fn client(target: &Target, key: &str) -> Result<Client> {
         // never approved.
         .max_redirects(0)
         .build()
-        .map_err(|e| AppError::Invalid(e.to_string()))
+        .map_err(|e| AppError::Invalid(e.to_string().into()))
 }
 
 pub async fn complete(target: &Target, key: &str, request: Request<'_>) -> Result<Reply> {
@@ -35,11 +35,11 @@ pub async fn complete(target: &Target, key: &str, request: Request<'_>) -> Resul
         params = params.add_beta("server-side-fallback-2026-07-01").fallbacks(BetaFallbacksParam::Default);
     }
     let stream = client(target, key)?.beta().messages().create_stream(params).accumulate().await.map_err(call_error)?;
-    let message = stream.final_message().await.map_err(|e| AppError::Upstream(format!("การ stream จาก Anthropic ขาดกลางทาง: {e}")))?;
+    let message = stream.final_message().await.map_err(|e| AppError::Upstream(tr!("The stream from Anthropic broke off: {error}", error = e)))?;
     match message.stop_reason {
-        Some(BetaStopReason::Refusal) => return Err(refused("safety classifier ของ Anthropic")),
+        Some(BetaStopReason::Refusal) => return Err(refused("Anthropic's safety classifier")),
         Some(BetaStopReason::MaxTokens | BetaStopReason::ModelContextWindowExceeded) => return Err(truncated()),
-        Some(BetaStopReason::SchemaEnforcementFailed) => return Err(AppError::Upstream("โมเดลตอบไม่ตรง schema ลองส่งอีกครั้ง".into())),
+        Some(BetaStopReason::SchemaEnforcementFailed) => return Err(AppError::Upstream(tr!("The model's answer did not match the schema. Send it again"))),
         _ => {}
     }
     Ok(Reply {
@@ -62,9 +62,9 @@ fn call_error(e: CallError) -> AppError {
         CallError::Api(api) => match api.kind() {
             ApiErrorKind::Authentication | ApiErrorKind::PermissionDenied => status_error(401, &api.to_string()),
             ApiErrorKind::RateLimit => status_error(429, &api.to_string()),
-            _ => AppError::Upstream(format!("Anthropic API: {api}")),
+            _ => AppError::Upstream(format!("Anthropic API: {api}").into()),
         },
-        CallError::Timeout(_) | CallError::Connection(_) => AppError::Network(format!("ต่อ Anthropic API ไม่ได้: {e}")),
-        _ => AppError::Upstream(format!("Anthropic API: {e}")),
+        CallError::Timeout(_) | CallError::Connection(_) => AppError::Network(tr!("Could not reach the Anthropic API: {error}", error = e)),
+        _ => AppError::Upstream(format!("Anthropic API: {e}").into()),
     }
 }

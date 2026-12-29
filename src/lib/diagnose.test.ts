@@ -2,9 +2,10 @@ import { expect, test } from "vitest";
 import type { AppError } from "../types/generated/AppError";
 import type { PayloadPreview } from "../types/generated/PayloadPreview";
 import { type DiagnoseAction, diagnoseReducer, type DiagnoseState, type Draft, emptyDraft, initialDiagnose, missingInput, toRequest } from "./diagnose";
+import { msg } from "./i18n";
 
 const payload = { id: "p1" } as PayloadPreview;
-const boom: AppError = { kind: "network", message: "down" };
+const boom: AppError = { kind: "network", message: msg("down") };
 const draft: Draft = { agent: "bugTriage", workspaceId: "w", scanId: "s", logs: [{ id: "l", fingerprints: ["f1", "f2"] }], note: " เริ่มพัง " };
 const run = (...actions: DiagnoseAction[]): DiagnoseState => actions.reduce(diagnoseReducer, initialDiagnose);
 

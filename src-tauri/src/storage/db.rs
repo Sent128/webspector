@@ -22,10 +22,10 @@ const SCHEMA: &str = "
 ";
 
 fn encode<T: Serialize>(value: &T) -> Result<String> {
-    serde_json::to_string(value).map_err(|e| AppError::Storage(e.to_string()))
+    serde_json::to_string(value).map_err(|e| AppError::Storage(e.to_string().into()))
 }
 fn decode<T: DeserializeOwned>(text: &str) -> Result<T> {
-    serde_json::from_str(text).map_err(|e| AppError::Storage(format!("ข้อมูลที่บันทึกไว้อ่านไม่ได้: {e}")))
+    serde_json::from_str(text).map_err(|e| AppError::Storage(tr!("Stored data could not be read: {error}", error = e)))
 }
 
 impl Db {
@@ -74,7 +74,7 @@ impl Db {
             .conn()
             .query_row("SELECT value FROM records WHERE id = ?1 AND kind = ?2", params![id, encode(&kind)?], |r| r.get(0))
             .optional()?;
-        decode(&text.ok_or_else(|| AppError::NotFound("ไม่พบรายการนี้ในประวัติ".into()))?)
+        decode(&text.ok_or_else(|| AppError::NotFound(tr!("This item is not in the history")))?)
     }
     pub fn delete(&self, id: &str) -> Result<()> {
         self.conn().execute("DELETE FROM records WHERE id = ?1", [id])?;
@@ -108,7 +108,7 @@ impl Db {
         rows.map(|r| decode(&r?)).collect()
     }
     pub fn workspace(&self, id: &str) -> Result<WorkspaceInfo> {
-        self.workspaces()?.into_iter().find(|w| w.id == id).ok_or_else(|| AppError::NotFound("ไม่พบ workspace นี้".into()))
+        self.workspaces()?.into_iter().find(|w| w.id == id).ok_or_else(|| AppError::NotFound(tr!("This workspace was not found")))
     }
     pub fn delete_workspace(&self, id: &str) -> Result<()> {
         self.conn().execute("DELETE FROM workspaces WHERE id = ?1", [id])?;

@@ -43,7 +43,7 @@ pub fn read_object(mut map: Map<String, Value>, out: &mut Collected) {
     if ["resourceSpans", "resourceLogs", "resourceMetrics"].iter().any(|k| map.contains_key(*k)) {
         match otlp::parse(&Value::Object(map)) {
             Ok(logs) => out.merge(logs),
-            Err(e) => out.logs.warnings.push(e.to_string()),
+            Err(e) => out.logs.warnings.push(e.into_message()),
         }
         return;
     }

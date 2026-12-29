@@ -38,21 +38,17 @@ impl Reply {
         let quota_used = self.headers.get("x-ratelimit-remaining").is_some_and(|left| left == "0");
         Err(match code {
             200..=299 => return Ok(self),
-            403 | 429 if code == 429 || quota_used => AppError::CircuitOpen(format!(
-                "{service} จำกัดจำนวน request (HTTP {code}) ลองใหม่ภายหลัง"
-            )),
-            401 | 403 => AppError::Unauthorized(format!(
-                "{service} ปฏิเสธคำขอ (HTTP {code}) ตรวจว่า token ยังไม่หมดอายุและมีสิทธิ์อ่านข้อมูลนี้"
-            )),
-            404 => AppError::NotFound(format!("{service} ไม่พบข้อมูลที่ขอ (HTTP 404) ตรวจชื่อและ base URL หรือสิทธิ์ของ token")),
-            400 => AppError::Upstream(format!("{service} ไม่รับคำขอ (HTTP 400): {}", self.excerpt())),
-            _ => AppError::Upstream(format!("{service} ตอบ HTTP {code}")),
+            403 | 429 if code == 429 || quota_used => AppError::CircuitOpen(tr!("{service} is limiting requests (HTTP {code}). Try again later", service, code)),
+            401 | 403 => AppError::Unauthorized(tr!("{service} refused the request (HTTP {code}). Check that the token has not expired and may read this data", service, code)),
+            404 => AppError::NotFound(tr!("{service} did not find the data (HTTP 404). Check the name, the base URL and the token's permissions", service)),
+            400 => AppError::Upstream(tr!("{service} did not accept the request (HTTP 400): {excerpt}", service, excerpt = self.excerpt())),
+            _ => AppError::Upstream(tr!("{service} answered HTTP {code}", service, code)),
         })
     }
 
     pub fn json(&self, service: &str) -> Result<Value> {
         serde_json::from_slice(&self.body)
-            .map_err(|_| AppError::Upstream(format!("{service} ตอบกลับมาไม่ใช่ JSON ตรวจว่า base URL ชี้ไปที่ API")))
+            .map_err(|_| AppError::Upstream(tr!("{service} did not answer with JSON. Check that the base URL points to the API", service)))
     }
 
     fn excerpt(&self) -> String {
@@ -64,7 +60,7 @@ async fn read_body(service: &str, response: &mut Response) -> Result<Vec<u8>> {
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|e| body_error(service, &e))? {
         if body.len() + chunk.len() > MAX_BODY {
-            return Err(AppError::Upstream(format!("{service} ตอบกลับใหญ่เกิน {} MB", MAX_BODY >> 20)));
+            return Err(AppError::Upstream(tr!("{service} returned more than {megabytes} MB", service, megabytes = MAX_BODY >> 20)));
         }
         body.extend_from_slice(&chunk);
     }
@@ -72,15 +68,15 @@ async fn read_body(service: &str, response: &mut Response) -> Result<Vec<u8>> {
 }
 
 pub fn body_error(service: &str, error: &reqwest::Error) -> AppError {
-    let reason = if error.is_timeout() { "หมดเวลารอ" } else { "การเชื่อมต่อขาด" };
-    AppError::Network(format!("อ่านคำตอบจาก {service} ไม่ครบ: {reason}"))
+    let reason = if error.is_timeout() { "timed out" } else { "the connection was lost" };
+    AppError::Network(tr!("The answer from {service} is incomplete: {reason}", service, reason))
 }
 
 /// Accepts `example.com` and assumes https.
 pub fn parse_url(input: &str) -> Result<Url> {
     let input = input.trim();
     let url = if input.contains("://") { Url::parse(input) } else { Url::parse(&format!("https://{input}")) };
-    let url = url.map_err(|_| AppError::Invalid("URL ไม่ถูกต้อง ตัวอย่างที่ใช้ได้: https://example.com".into()))?;
+    let url = url.map_err(|_| AppError::Invalid(tr!("The URL is not valid. A valid example is https://example.com")))?;
     super::require_http(&url)?;
     Ok(url)
 }
@@ -92,7 +88,7 @@ pub fn api_url(base: &str, segments: &[&str]) -> Result<Url> {
     url.set_query(None);
     url.set_fragment(None);
     if let Some(bad) = segments.iter().find(|s| matches!(**s, "." | "..")) {
-        return Err(AppError::Invalid(format!("ใช้ชื่อ \"{bad}\" ไม่ได้")));
+        return Err(AppError::Invalid(tr!("The name \"{name}\" cannot be used", name = bad)));
     }
     url.path_segments_mut().expect("http URLs have a path").pop_if_empty().extend(segments);
     Ok(url)
@@ -104,7 +100,7 @@ pub fn json_headers() -> HeaderMap {
 
 pub fn bearer(token: &str) -> Result<HeaderMap> {
     let mut value = HeaderValue::from_str(&format!("Bearer {}", token.trim()))
-        .map_err(|_| AppError::Invalid("token มีอักขระที่ส่งใน HTTP header ไม่ได้".into()))?;
+        .map_err(|_| AppError::Invalid(tr!("The token contains characters that an HTTP header cannot carry")))?;
     value.set_sensitive(true);
     let mut headers = json_headers();
     headers.insert(AUTHORIZATION, value);

@@ -2,8 +2,10 @@ import { type FormEvent, useId, useRef, useState } from "react";
 import { ActionError, Button, ConfirmButton, Loaded, Notice } from "../../components/ui";
 import { useAction } from "../../hooks/useAction";
 import { useApp } from "../../hooks/useApp";
+import { msg, t } from "../../lib/i18n";
 import { ipc } from "../../lib/ipc";
 import { verdictLabel } from "../../lib/labels";
+import type { Message } from "../../types/generated/Message";
 import type { SecretSlot } from "../../types/generated/SecretSlot";
 import type { Settings } from "../../types/generated/Settings";
 import type { TokenCheck } from "../../types/generated/TokenCheck";
@@ -11,7 +13,7 @@ import type { TokenCheck } from "../../types/generated/TokenCheck";
 interface SlotSpec {
   slot: SecretSlot;
   name: string;
-  hint: string;
+  hint: Message;
   /** Set when the app can judge the token. `host` is where a check sends it. */
   checkable?: { host: string | null };
 }
@@ -20,27 +22,27 @@ const GROUPS: { title: string; slots: SlotSpec[] }[] = [
   {
     title: "AI",
     slots: [
-      { slot: "anthropic", name: "Anthropic API key", hint: "ใช้เมื่อเลือก Anthropic" },
-      { slot: "openAi", name: "OpenAI API key", hint: "ใช้เมื่อเลือก OpenAI" },
-      { slot: "gemini", name: "Gemini API key", hint: "ใช้เมื่อเลือก Gemini" },
-      { slot: "openAiCompatible", name: "OpenAI-compatible key", hint: "ใส่เฉพาะเมื่อ server ต้องการ LM Studio มักไม่ต้องใช้" },
+      { slot: "anthropic", name: "Anthropic API key", hint: msg("Used when Anthropic is chosen") },
+      { slot: "openAi", name: "OpenAI API key", hint: msg("Used when OpenAI is chosen") },
+      { slot: "gemini", name: "Gemini API key", hint: msg("Used when Gemini is chosen") },
+      { slot: "openAiCompatible", name: "OpenAI-compatible key", hint: msg("Only when the server needs one. LM Studio usually does not") },
     ],
   },
   {
     title: "Source code",
     slots: [
-      { slot: "gitHub", name: "GitHub token", hint: "Fine-grained token ที่ให้ Contents: Read-only เฉพาะ repository ที่ใช้", checkable: { host: "https://api.github.com" } },
-      { slot: "gitLab", name: "GitLab token", hint: "Scope read_api และ read_repository", checkable: { host: "https://gitlab.com" } },
+      { slot: "gitHub", name: "GitHub token", hint: msg("Fine-grained token with Contents: Read-only, for the repositories you use"), checkable: { host: "https://api.github.com" } },
+      { slot: "gitLab", name: "GitLab token", hint: msg("Scopes read_api and read_repository"), checkable: { host: "https://gitlab.com" } },
     ],
   },
   {
     title: "Observability",
     slots: [
-      { slot: "sentry", name: "Sentry auth token", hint: "Scope event:read, project:read และ org:read", checkable: { host: "https://sentry.io" } },
-      { slot: "datadog", name: "Datadog token", hint: "สิทธิ์ logs_read_data และ timeseries_query ถ้าดึง metric", checkable: { host: null } },
-      { slot: "awsAccessKeyId", name: "AWS access key ID", hint: "ใช้ IAM user ที่ policy มีแค่ logs:FilterLogEvents และ cloudwatch:GetMetricData ถ้าดึง metric แอปตรวจ IAM policy ให้ไม่ได้" },
-      { slot: "awsSecretAccessKey", name: "AWS secret access key", hint: "คู่กับ access key ID ด้านบน" },
-      { slot: "awsSessionToken", name: "AWS session token", hint: "ใส่เฉพาะเมื่อใช้ credential ชั่วคราว" },
+      { slot: "sentry", name: "Sentry auth token", hint: msg("Scopes event:read, project:read and org:read"), checkable: { host: "https://sentry.io" } },
+      { slot: "datadog", name: "Datadog token", hint: msg("Permissions logs_read_data, and timeseries_query for metrics"), checkable: { host: null } },
+      { slot: "awsAccessKeyId", name: "AWS access key ID", hint: msg("An IAM user whose policy allows only logs:FilterLogEvents, and cloudwatch:GetMetricData for metrics. The app cannot check IAM policies") },
+      { slot: "awsSecretAccessKey", name: "AWS secret access key", hint: msg("Goes with the access key ID above") },
+      { slot: "awsSessionToken", name: "AWS session token", hint: msg("Only for temporary credentials") },
     ],
   },
 ];
@@ -50,9 +52,9 @@ export function SecretsSection() {
   return (
     <>
       <p className="max-w-[78ch] pb-6 text-sm text-ink-2">
-        เก็บใน Keychain ของระบบปฏิบัติการ (macOS Keychain, Windows Credential Manager หรือ Linux Secret Service) ไม่เขียนลงไฟล์ settings เมื่อบันทึกแล้วหน้าจอนี้แสดงค่าเดิมไม่ได้ ทำได้แค่ใส่ค่าใหม่ทับหรือลบ
+        {t("Stored in the operating system's keychain (macOS Keychain, Windows Credential Manager or Linux Secret Service), never in the settings file. A saved value cannot be shown again. You can only replace or delete it")}
       </p>
-      <Loaded from={secrets} onRetry={reloadSecrets} loading="กำลังถาม Keychain">
+      <Loaded from={secrets} onRetry={reloadSecrets} loading={t("Asking the keychain")}>
         {(status) => (
           <div className="space-y-9">
             {GROUPS.map((g) => (
@@ -127,9 +129,9 @@ function SecretRow({ spec, present }: { spec: SlotSpec; present: boolean }) {
           <label htmlFor={id} className="font-medium">
             {spec.name}
           </label>
-          <span className={`pl-3 text-xs font-semibold ${present ? "text-ok" : "text-ink-3"}`}>{present ? "มีแล้ว" : "ยังไม่มี"}</span>
+          <span className={`pl-3 text-xs font-semibold ${present ? "text-ok" : "text-ink-3"}`}>{present ? t("Saved") : t("Not added")}</span>
           <p id={`${id}-hint`} className="text-xs text-ink-3">
-            {spec.hint}
+            {t(spec.hint)}
           </p>
         </div>
         <div className="space-y-2">
@@ -142,25 +144,25 @@ function SecretRow({ spec, present }: { spec: SlotSpec; present: boolean }) {
               autoComplete="off"
               spellCheck={false}
               aria-describedby={`${id}-hint`}
-              placeholder={present ? "ใส่ค่าใหม่เพื่อแทนที่" : "วางที่นี่"}
+              placeholder={present ? t("Enter a new value to replace it") : t("Paste it here")}
               onChange={(e) => setTyped(e.target.value.trim() !== "")}
             />
             <Button type="submit" busy={store.running} disabled={!typed}>
-              บันทึก
+              {t("Save")}
             </Button>
           </form>
           {present && host && (
-            <input className="input mono" type="url" aria-label={`Base URL ที่จะส่ง ${spec.name} ไปตรวจสิทธิ์`} placeholder={`${host} (แก้ถ้าเป็น self-hosted)`} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} spellCheck={false} />
+            <input className="input mono" type="url" aria-label={t("Base URL that checks {name}", { name: spec.name })} placeholder={t("{host} (change it for self-hosted)", { host })} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} spellCheck={false} />
           )}
           {present && (
             <div className="flex flex-wrap items-center gap-2">
               {spec.checkable && (
                 <Button small busy={verify.running} onClick={() => verify.start()}>
-                  {verify.running ? "กำลังตรวจสิทธิ์" : target ? `ตรวจสิทธิ์กับ ${target.replace(/^https?:\/\//, "")}` : "ตรวจสิทธิ์"}
+                  {verify.running ? t("Checking permissions") : target ? t("Check permissions with {host}", { host: target.replace(/^https?:\/\//, "") }) : t("Check permissions")}
                 </Button>
               )}
-              {host && !check && !verify.running && <span className="text-xs font-medium text-high">ยังไม่ได้ตรวจว่า token นี้มีสิทธิ์เขียนหรือไม่</span>}
-              <ConfirmButton label="ลบ" question="ลบออกจาก Keychain?" confirm="ลบ" onConfirm={remove} />
+              {host && !check && !verify.running && <span className="text-xs font-medium text-high">{t("Not checked yet whether this token can write")}</span>}
+              <ConfirmButton label={t("Delete")} question={t("Delete from the keychain?")} confirm={t("Delete")} onConfirm={remove} />
             </div>
           )}
         </div>
@@ -175,14 +177,14 @@ function SecretRow({ spec, present }: { spec: SlotSpec; present: boolean }) {
 function CheckResult({ check }: { check: TokenCheck }) {
   const tone = { readOnly: "ok", hasWrite: "danger", unknown: "warn", invalid: "danger" } as const;
   return (
-    <Notice tone={tone[check.verdict]} title={verdictLabel[check.verdict]}>
+    <Notice tone={tone[check.verdict]} title={t(verdictLabel[check.verdict])}>
       {check.verdict === "hasWrite" && (
         <p>
-          แอปนี้ไม่ใช้สิทธิ์เขียน แต่ถ้า token หลุดจะแก้ระบบของคุณได้ ควรสร้าง token ใหม่ที่อ่านได้อย่างเดียวแล้วถอนตัวนี้ สิทธิ์ที่เกิน{" "}
+          {t("This app never uses write access, but a leaked token could change your systems. Create a read-only token and revoke this one. Excess permissions:")}{" "}
           <strong className="mono">{check.excessive.join(", ")}</strong>
         </p>
       )}
-      {check.note && <p>{check.note}</p>}
+      {check.note.text && <p>{t(check.note)}</p>}
       {check.scopes.length > 0 && <p className="mono text-ink-2 wrap-anywhere">scope: {check.scopes.join(", ")}</p>}
     </Notice>
   );

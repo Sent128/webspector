@@ -5,6 +5,7 @@ import { Button, Empty, Loaded, PageHeader, Section } from "../components/ui";
 import { useApp } from "../hooks/useApp";
 import { useResource } from "../hooks/useResource";
 import { formatCount, formatDateTime, formatLogTime } from "../lib/format";
+import { t } from "../lib/i18n";
 import { ipc } from "../lib/ipc";
 import { providerLabel, SEVERITIES } from "../lib/labels";
 import { readiness } from "../lib/provider";
@@ -14,9 +15,9 @@ import type { HistoryKind } from "../types/generated/HistoryKind";
 export function Dashboard() {
   const { history, reloadHistory, workspaces, reloadWorkspaces } = useApp();
   return (
-    <Loaded from={history} onRetry={reloadHistory} loading="กำลังโหลดประวัติ">
+    <Loaded from={history} onRetry={reloadHistory} loading={t("Loading history")}>
       {(items) => (
-        <Loaded from={workspaces} onRetry={reloadWorkspaces} loading="กำลังโหลด workspace">
+        <Loaded from={workspaces} onRetry={reloadWorkspaces} loading={t("Loading workspaces")}>
           {(list) => (items.length === 0 && list.length === 0 ? <FirstRun /> : <Overview items={items} />)}
         </Loaded>
       )}
@@ -28,21 +29,21 @@ function FirstRun() {
   const { go } = useApp();
   return (
     <>
-      <PageHeader title="เริ่มจากข้อมูลที่มีอยู่" lead="Webspector อ่านอย่างเดียว ไม่แก้อะไรบน production และไม่ส่งข้อมูลให้ AI จนกว่าคุณจะตรวจ payload แล้วกดส่งเอง" />
+      <PageHeader title={t("Start with what you have")} lead={t("Webspector only reads. It changes nothing in production and sends nothing to AI until you have checked the payload and pressed send")} />
       <ul className="max-w-3xl border-t border-line-strong">
-        <Start title="มี URL ของเว็บ production" text="ตรวจ security headers, TLS, cookies, CORS และ TTFB ไม่ต้องตั้งค่าอะไรก่อน">
+        <Start title={t("I have the URL of a production website")} text={t("Checks security headers, TLS, cookies, CORS and TTFB. No setup needed")}>
           <Button variant="primary" onClick={() => go({ page: "scan" })}>
-            สแกนเว็บ
+            {t("Scan a website")}
           </Button>
         </Start>
-        <Start title="มีไฟล์ log หรือ error ที่กำลังไล่อยู่" text="รวม error ที่ซ้ำกันเป็นกลุ่ม และปิดบัง secret กับข้อมูลส่วนตัวในเครื่องก่อน">
-          <Button onClick={() => go({ page: "logs" })}>นำ log เข้า</Button>
+        <Start title={t("I have a log file or an error to track down")} text={t("Groups repeated errors, and redacts secrets and personal data on this computer first")}>
+          <Button onClick={() => go({ page: "logs" })}>{t("Import logs")}</Button>
         </Start>
-        <Start title="มี source code ของระบบ" text="อ่าน Dockerfile, docker-compose, Kubernetes, Terraform และ nginx.conf แล้ววาดผังระบบ">
-          <Button onClick={() => go({ page: "workspace" })}>เปิด workspace</Button>
+        <Start title={t("I have the system's source code")} text={t("Reads Dockerfile, docker-compose, Kubernetes, Terraform and nginx.conf, then draws the system")}>
+          <Button onClick={() => go({ page: "workspace" })}>{t("Open a workspace")}</Button>
         </Start>
-        <Start title="จะให้ AI ช่วยวินิจฉัย" text="ใช้ Ollama ในเครื่องเพื่อไม่ให้ข้อมูลออกไปไหน หรือใส่ API key ของ Anthropic, OpenAI หรือ Gemini">
-          <Button onClick={() => go({ page: "settings", section: "ai" })}>เลือก AI</Button>
+        <Start title={t("I want AI to diagnose")} text={t("Use Ollama on this computer so no data leaves it, or add an Anthropic, OpenAI or Gemini API key")}>
+          <Button onClick={() => go({ page: "settings", section: "ai" })}>{t("Choose an AI")}</Button>
         </Start>
       </ul>
     </>
@@ -70,13 +71,13 @@ function Overview({ items }: { items: HistoryItem[] }) {
   return (
     <>
       <PageHeader
-        title="ภาพรวม"
+        title={t("Overview")}
         actions={
           <>
-            <Button onClick={() => go({ page: "scan" })}>สแกนเว็บ</Button>
-            <Button onClick={() => go({ page: "logs" })}>นำ log เข้า</Button>
+            <Button onClick={() => go({ page: "scan" })}>{t("Scan a website")}</Button>
+            <Button onClick={() => go({ page: "logs" })}>{t("Import logs")}</Button>
             <Button variant="primary" onClick={() => go({ page: "diagnose" })}>
-              วินิจฉัย
+              {t("Diagnose")}
             </Button>
           </>
         }
@@ -85,12 +86,12 @@ function Overview({ items }: { items: HistoryItem[] }) {
       <div className="grid gap-x-10 min-[1160px]:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div className="min-w-0">
           <Section
-            title="Findings จากสแกนล่าสุด"
+            title={t("Findings from the latest scan")}
             meta={scan && formatDateTime(scan.createdAt)}
             actions={
               scan && (
                 <Button variant="quiet" small onClick={() => go({ page: "scan", id: scan.id })}>
-                  ดูผลสแกน
+                  {t("Open scan")}
                 </Button>
               )
             }
@@ -98,18 +99,18 @@ function Overview({ items }: { items: HistoryItem[] }) {
             {scan ? (
               <LatestScan id={scan.id} />
             ) : (
-              <Empty title="ยังไม่เคยสแกนเว็บ" action={<Button onClick={() => go({ page: "scan" })}>สแกนเว็บแรก</Button>}>
-                ใส่ URL ของ production เพื่อตรวจ headers, TLS, cookies และ CORS
+              <Empty title={t("No web scans yet")} action={<Button onClick={() => go({ page: "scan" })}>{t("Scan your first site")}</Button>}>
+                {t("Enter a production URL to check headers, TLS, cookies and CORS")}
               </Empty>
             )}
           </Section>
           <Section
-            title="Error ที่เกิดบ่อยที่สุด"
+            title={t("Most frequent errors")}
             meta={logs && `${logs.label} · ${formatDateTime(logs.createdAt)}`}
             actions={
               logs && (
                 <Button variant="quiet" small onClick={() => go({ page: "logs", id: logs.id })}>
-                  ดู logs ชุดนี้
+                  {t("Open these logs")}
                 </Button>
               )
             }
@@ -117,13 +118,13 @@ function Overview({ items }: { items: HistoryItem[] }) {
             {logs ? (
               <LatestLogs id={logs.id} />
             ) : (
-              <Empty title="ยังไม่มี logs" action={<Button onClick={() => go({ page: "logs" })}>นำ log เข้า</Button>}>
-                import ไฟล์ หรือดึงจาก Sentry, Datadog, CloudWatch และ Jaeger
+              <Empty title={t("No logs yet")} action={<Button onClick={() => go({ page: "logs" })}>{t("Import logs")}</Button>}>
+                {t("Import a file, or fetch from Sentry, Datadog, CloudWatch and Jaeger")}
               </Empty>
             )}
           </Section>
         </div>
-        <Section title="ผลวินิจฉัยล่าสุด">
+        <Section title={t("Latest diagnoses")}>
           {diagnoses.length > 0 ? (
             <ul className="-mt-3">
               {diagnoses.map((d) => (
@@ -136,8 +137,8 @@ function Overview({ items }: { items: HistoryItem[] }) {
               ))}
             </ul>
           ) : (
-            <Empty title="ยังไม่เคยวินิจฉัย" action={<Button onClick={() => go({ page: "diagnose" })}>เริ่มวินิจฉัย</Button>}>
-              เลือก logs, ผลสแกน หรือ workspace แล้วให้ AI หาต้นตอ คุณจะเห็น payload ทั้งหมดก่อนส่ง
+            <Empty title={t("No diagnoses yet")} action={<Button onClick={() => go({ page: "diagnose" })}>{t("Start a diagnosis")}</Button>}>
+              {t("Choose logs, a scan or a workspace and let AI find the cause. You see the whole payload before it is sent")}
             </Empty>
           )}
         </Section>
@@ -151,14 +152,14 @@ function StatusLine() {
   const ready = readiness(settings, secrets.status === "ready" ? secrets.data : null);
   const ai = {
     ready: `${providerLabel[settings.provider]} · ${settings.models[settings.provider]}`,
-    noModel: `${providerLabel[settings.provider]} ยังไม่ได้เลือก model`,
-    offline: `${providerLabel[settings.provider]} ใช้ไม่ได้ในโหมดออฟไลน์`,
-    missingKey: `${providerLabel[settings.provider]} ยังไม่ได้ใส่ API key`,
+    noModel: t("{provider} has no model chosen", { provider: providerLabel[settings.provider] }),
+    offline: t("{provider} does not work in offline mode", { provider: providerLabel[settings.provider] }),
+    missingKey: t("{provider} has no API key", { provider: providerLabel[settings.provider] }),
   }[ready.kind];
   return (
     <dl className="mb-8 grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-x-10 border-y border-line py-3 text-sm">
       <div className="min-w-0">
-        <dt className="text-xs text-ink-3">Workspace ที่ใช้อยู่</dt>
+        <dt className="text-xs text-ink-3">{t("Active workspace")}</dt>
         <dd>
           {active ? (
             <>
@@ -172,18 +173,18 @@ function StatusLine() {
             </>
           ) : (
             <button type="button" className="link" onClick={() => go({ page: "workspace" })}>
-              เปิดโฟลเดอร์หรือดึงจาก GitHub
+              {t("Open a folder, or fetch from GitHub")}
             </button>
           )}
         </dd>
       </div>
       <div className="min-w-0">
-        <dt className="text-xs text-ink-3">AI สำหรับวินิจฉัย</dt>
+        <dt className="text-xs text-ink-3">{t("AI for diagnosis")}</dt>
         <dd>
           <button type="button" className="link font-semibold" onClick={() => go({ page: "settings", section: ready.kind === "missingKey" ? "secrets" : "ai" })}>
             {ai}
           </button>
-          <span className="block text-ink-2">{settings.offline ? "โหมดออฟไลน์เปิดอยู่" : `จำกัด payload ${formatCount(settings.maxPayloadTokens)} tokens`}</span>
+          <span className="block text-ink-2">{settings.offline ? t("Offline mode is on") : t("Payload limit {limit} tokens", { limit: formatCount(settings.maxPayloadTokens) })}</span>
         </dd>
       </div>
     </dl>
@@ -193,7 +194,7 @@ function StatusLine() {
 function LatestScan({ id }: { id: string }) {
   const { resource, reload } = useResource(id, () => ipc.getScan(id));
   return (
-    <Loaded from={resource} onRetry={reload} loading="กำลังโหลดผลสแกน">
+    <Loaded from={resource} onRetry={reload} loading={t("Loading the scan")}>
       {({ value }) => {
         const worst = value.findings.toSorted((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity)).slice(0, 4);
         return (
@@ -204,7 +205,7 @@ function LatestScan({ id }: { id: string }) {
               {worst.map((f, i) => (
                 <li key={`${f.rule}-${i}`} className="grid grid-cols-[84px_minmax(0,1fr)] items-baseline gap-2 border-b border-line py-1.5 text-sm">
                   <SeverityTag severity={f.severity} />
-                  {f.title}
+                  {t(f.title)}
                 </li>
               ))}
             </ul>
@@ -218,15 +219,15 @@ function LatestScan({ id }: { id: string }) {
 function LatestLogs({ id }: { id: string }) {
   const { resource, reload } = useResource(id, () => ipc.getLogs(id));
   return (
-    <Loaded from={resource} onRetry={reload} loading="กำลังโหลด logs">
+    <Loaded from={resource} onRetry={reload} loading={t("Loading logs")}>
       {(batch) => (
         <>
           <table className="tbl">
             <thead>
               <tr>
-                <th className="num w-16">ครั้ง</th>
-                <th>กลุ่ม error</th>
-                <th className="w-28">เจอล่าสุด</th>
+                <th className="num w-16">{t("Count")}</th>
+                <th>{t("Error group")}</th>
+                <th className="w-28">{t("Last seen")}</th>
               </tr>
             </thead>
             <tbody>
@@ -239,13 +240,13 @@ function LatestLogs({ id }: { id: string }) {
                     <td className="wrap-anywhere">
                       <RedactedText text={g.title} />
                     </td>
-                    <td className="whitespace-nowrap text-ink-2 tabular-nums">{g.lastSeen ? formatLogTime(g.lastSeen) : "ไม่มีเวลา"}</td>
+                    <td className="whitespace-nowrap text-ink-2 tabular-nums">{g.lastSeen ? formatLogTime(g.lastSeen) : t("No time")}</td>
                   </tr>
                 ))}
             </tbody>
           </table>
           <p className="pt-2 text-xs text-ink-3 tabular-nums">
-            {batch.groups.length} กลุ่ม จาก {formatCount(batch.keptEvents)} events ปิดบังข้อมูล {formatCount(totalRedactions(batch.redactions))} จุด
+            {t("Groups: {groups} · Events: {events} · Redactions: {redactions}", { groups: batch.groups.length, events: formatCount(batch.keptEvents), redactions: formatCount(totalRedactions(batch.redactions)) })}
           </p>
         </>
       )}

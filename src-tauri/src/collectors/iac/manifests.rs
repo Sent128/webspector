@@ -44,7 +44,7 @@ pub fn read(sources: &[Source], project: &str, report: &mut Report) -> BTreeMap<
                 continue;
             }
             Kind::OtherLock => {
-                report.warnings.push(format!("{}: ยังไม่รองรับ lockfile ชนิดนี้ จึงไม่ได้ตรวจเวอร์ชันของ dependency", source.path));
+                report.warnings.push(tr!("{path}: this lockfile type is not supported, so dependency versions were not checked", path = source.path));
                 continue;
             }
             _ => continue,
@@ -109,7 +109,7 @@ fn npm_lock(v: &Value, source: &Source, report: &mut Report) {
     } else if v["dependencies"].is_object() {
         npm_lock_v1(&v["dependencies"], &mut found);
     } else if v["lockfileVersion"].is_null() {
-        report.warnings.push(format!("{}: อ่านไม่สำเร็จ: ไม่ใช่ lockfile ของ npm", source.path));
+        report.warnings.push(tr!("{path}: could not be read: not an npm lockfile", path = source.path));
     }
     for (name, version) in found { add(report, source, Ecosystem::Npm, &name, &version); }
 }

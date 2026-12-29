@@ -1,19 +1,28 @@
-const LOCALE = "th-TH-u-ca-gregory";
+import { localeTag } from "./i18n";
+
 const integer = new Intl.NumberFormat("en-US");
 const metric = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 4, notation: "compact" });
-const dateTime = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
-const dateOnly = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short", year: "numeric" });
-const logTime = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 
-const shortTime = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
-
-export const formatShortTime = (iso: string) => shortTime.format(new Date(iso));
 export const formatCount = (n: number) => integer.format(n);
 /** Metric values run from fractions to billions, so keep four significant digits. */
 export const formatMetric = (n: number) => metric.format(n);
-export const formatDateTime = (iso: string) => dateTime.format(new Date(iso));
-export const formatDate = (iso: string) => dateOnly.format(new Date(iso));
-export const formatLogTime = (iso: string) => logTime.format(new Date(iso));
+
+/** Making a formatter is slow, and long tables use one per row. */
+const formatters = new Map<string, Intl.DateTimeFormat>();
+function formatWith(name: string, options: Intl.DateTimeFormatOptions) {
+  return (iso: string) => {
+    const key = `${localeTag()} ${name}`;
+    const formatter = formatters.get(key) ?? new Intl.DateTimeFormat(localeTag(), options);
+    formatters.set(key, formatter);
+    return formatter.format(new Date(iso));
+  };
+}
+const DAY = { day: "numeric", month: "short" } as const;
+const MINUTE = { hour: "2-digit", minute: "2-digit", hour12: false } as const;
+export const formatShortTime = formatWith("short", { ...DAY, ...MINUTE });
+export const formatDateTime = formatWith("dateTime", { ...DAY, year: "numeric", ...MINUTE });
+export const formatDate = formatWith("date", { ...DAY, year: "numeric" });
+export const formatLogTime = formatWith("log", { ...DAY, ...MINUTE, second: "2-digit" });
 
 export function formatMs(ms: number): string {
   if (ms >= 10_000) return `${(ms / 1000).toFixed(1)} s`;

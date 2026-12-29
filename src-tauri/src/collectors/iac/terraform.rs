@@ -258,7 +258,7 @@ fn check_resource(of: &str, place: &str, v: &Value, file: &str, report: &mut Rep
     for (low, high) in open_ports {
         if low == high && matches!(low, 80 | 443) { continue; }
         let admin = ADMIN_PORTS.iter().any(|p| (low..=high).contains(p));
-        let ports = match (low, high) { (0, u16::MAX) => "ทุก port".into(), (l, h) if l == h => format!("port {l}"), (l, h) => format!("port {l}-{h}") };
+        let ports = match (low, high) { (0, u16::MAX) => "all ports".into(), (l, h) if l == h => format!("port {l}"), (l, h) => format!("port {l}-{h}") };
         report.findings.add(if admin { &rules::TF_ADMIN_PORT } else { &rules::TF_OPEN_INGRESS }, file, format!("{place} ({ports})"));
     }
 }

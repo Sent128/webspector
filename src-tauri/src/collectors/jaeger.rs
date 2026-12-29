@@ -28,7 +28,7 @@ pub async fn fetch(net: &Net, base_url: &str, service: &str, hours: u32) -> Resu
     }
     let reply = net.fetch(SERVICE, ReadRequest::Get { url, headers: json_headers() }).await?;
     if reply.status == 404 && String::from_utf8_lossy(&reply.body).contains("No traces found") {
-        let warning = format!("Jaeger ไม่มี trace ของ service \"{service}\" ใน {hours} ชั่วโมงที่ผ่านมา ตรวจชื่อ service");
+        let warning = tr!("Jaeger has no traces for service \"{service}\" in the last {hours} hours. Check the service name", service, hours);
         return Ok(RawLogs { warnings: vec![warning], ..RawLogs::default() });
     }
     otlp::parse(&merge(&reply.success(SERVICE)?.body)?)
@@ -40,9 +40,9 @@ fn merge(body: &[u8]) -> Result<Value> {
     let mut resource_spans = Vec::new();
     for document in serde_json::Deserializer::from_slice(body).into_iter::<Value>() {
         let mut document =
-            document.map_err(|_| AppError::Upstream("Jaeger ตอบกลับมาไม่ใช่ JSON ตรวจว่า base URL ชี้ไปที่ Jaeger Query".into()))?;
+            document.map_err(|_| AppError::Upstream(tr!("Jaeger did not answer with JSON. Check that the base URL points to Jaeger Query")))?;
         if let Some(message) = document["error"]["message"].as_str() {
-            return Err(AppError::Upstream(format!("Jaeger: {message}")));
+            return Err(AppError::Upstream(format!("Jaeger: {message}").into()));
         }
         if let Some(Value::Array(spans)) = document.pointer_mut("/result/resourceSpans").map(Value::take) {
             resource_spans.extend(spans);

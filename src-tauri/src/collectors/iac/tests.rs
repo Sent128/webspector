@@ -51,12 +51,12 @@ fn shop_graph_joins_compose_dockerfile_nginx_and_package() {
     assert_eq!(
         hits(&a),
         set(&[
-            "docker.root-user @ Dockerfile: ไม่มี USER หลัง FROM ที่บรรทัด 1",
+            "docker.root-user @ Dockerfile: no USER after FROM on line 1",
             "compose.public-datastore-port @ docker-compose.yml: postgres (5432:5432)",
             "compose.unpinned-image @ docker-compose.yml: redis: redis",
             "compose.no-healthcheck @ docker-compose.yml: nginx, web, postgres, redis",
             "compose.no-restart @ docker-compose.yml: nginx, postgres, redis",
-            "nginx.old-tls @ nginx.conf: บรรทัด 17: ssl_protocols TLSv1 TLSv1.1 TLSv1.2 TLSv1.3",
+            "nginx.old-tls @ nginx.conf: line 17: ssl_protocols TLSv1 TLSv1.1 TLSv1.2 TLSv1.3",
         ])
     );
     assert!(a.findings.is_sorted_by_key(|f| f.severity));
@@ -101,10 +101,10 @@ fn infra_fixture() {
             "k8s.host-path @ k8s/app.yaml: api: /var/log",
             "k8s.single-replica @ k8s/app.yaml: api",
             "k8s.hardcoded-secret @ k8s/app.yaml: api/api: DATABASE_URL",
-            "docker.secret-in-arg @ services/api/Dockerfile: บรรทัด 4: ARG NPM_TOKEN",
-            "docker.secret-in-env @ services/api/Dockerfile: บรรทัด 15: ENV API_KEY",
-            "docker.unpinned-image @ services/api/Dockerfile: บรรทัด 14: gcr.io/distroless/nodejs22-debian12",
-            "docker.add-url @ services/api/Dockerfile: บรรทัด 16",
+            "docker.secret-in-arg @ services/api/Dockerfile: line 4: ARG NPM_TOKEN",
+            "docker.secret-in-env @ services/api/Dockerfile: line 15: ENV API_KEY",
+            "docker.unpinned-image @ services/api/Dockerfile: line 14: gcr.io/distroless/nodejs22-debian12",
+            "docker.add-url @ services/api/Dockerfile: line 16",
             "terraform.public-database @ terraform/data.tf: aws_db_instance.main",
             "terraform.unencrypted-storage @ terraform/data.tf: aws_db_instance.main",
             "terraform.public-bucket @ terraform/data.tf: aws_s3_bucket_acl.invoices",
@@ -115,7 +115,7 @@ fn infra_fixture() {
         ])
     );
 
-    let warned: Vec<&str> = a.warnings.iter().map(|w| w.split(':').next().unwrap()).collect();
+    let warned: Vec<String> = a.warnings.iter().map(|w| w.to_string().split(':').next().unwrap().to_owned()).collect();
     assert_eq!(warned, ["k8s/broken.yaml", "charts/web/templates", "terraform/broken.tf", "services/api/yarn.lock"]);
     let pinned: Vec<_> = a.dependencies.iter().map(|d| (d.name.as_str(), d.version.as_str(), d.ecosystem)).collect();
     assert_eq!(pinned, [("flask-login", "0.6.3", Ecosystem::PyPi), ("urllib3", "1.26.5", Ecosystem::PyPi)]);
@@ -304,9 +304,9 @@ server {
         ("nginx/bad.conf", "server {\n  listen 80\n}\n"),
     ]);
     assert_eq!(edges(&a), set(&["nginx -> php-fpm fastcgi", "nginx -> api http", "nginx -> assets.example https"]));
-    assert_eq!(hits(&a), set(&["nginx.server-tokens @ nginx/nginx.conf: บรรทัด 5", "nginx.autoindex @ nginx/conf.d/site.conf: บรรทัด 6"]));
+    assert_eq!(hits(&a), set(&["nginx.server-tokens @ nginx/nginx.conf: line 5", "nginx.autoindex @ nginx/conf.d/site.conf: line 6"]));
     assert_eq!(a.warnings.len(), 1);
-    assert!(a.warnings[0].starts_with("nginx/bad.conf: ") && a.warnings[0].contains("บรรทัด 3"), "{:?}", a.warnings);
+    assert!(a.warnings[0].to_string().contains("nginx/bad.conf: could not be read: line 3"), "{:?}", a.warnings);
 }
 
 #[test]
@@ -363,7 +363,7 @@ variable "admin_password" { default = "hunter22" }
         hits(&a),
         set(&[
             "terraform.open-ingress @ infra/main.tf: google_compute_firewall.web (port 8000-9000)",
-            "terraform.open-admin-port @ infra/main.tf: aws_vpc_security_group_ingress_rule.any (ทุก port), azurerm_network_security_rule.rdp (port 3389)",
+            "terraform.open-admin-port @ infra/main.tf: aws_vpc_security_group_ingress_rule.any (all ports), azurerm_network_security_rule.rdp (port 3389)",
             "terraform.iam-wildcard @ infra/main.tf: aws_iam_policy.ops, data.aws_iam_policy_document.all",
             "terraform.hardcoded-secret @ infra/main.tf: variable.admin_password",
         ])

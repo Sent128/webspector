@@ -7,6 +7,7 @@ import { type ActionState, useAction } from "../hooks/useAction";
 import { type Job, useApp } from "../hooks/useApp";
 import { useResource } from "../hooks/useResource";
 import { formatCount, formatDateTime, shortCommit } from "../lib/format";
+import { t, tn } from "../lib/i18n";
 import { ipc } from "../lib/ipc";
 import { workspaceSourceLabel } from "../lib/labels";
 import type { IndexStatus } from "../types/generated/IndexStatus";
@@ -28,7 +29,7 @@ export function WorkspacePage() {
   };
   const fetchRepo = useAction(async (repo: RemoteRepo) => show(await ipc.fetchRemoteWorkspace(repo)));
   const openFolder = useAction(async () => {
-    const path = await openDialog({ title: "เลือกโฟลเดอร์ของ project", directory: true, multiple: false });
+    const path = await openDialog({ title: t("Choose the project folder"), directory: true, multiple: false });
     if (path) show(await ipc.openWorkspace(path));
   });
 
@@ -36,30 +37,30 @@ export function WorkspacePage() {
     <>
       <PageHeader
         title="Workspace"
-        lead="Source code และ config ที่ใช้ประกอบการวินิจฉัย แอปอ่านอย่างเดียว ไม่แก้ไฟล์และไม่ commit"
+        lead={t("Source code and config used in a diagnosis. The app only reads. It never edits files or commits")}
         actions={
           <>
             <Button aria-expanded={remote} disabled={fetchRepo.running} onClick={() => setRemote(!remote)}>
-              ดึงจาก GitHub / GitLab
+              {t("Fetch from GitHub / GitLab")}
             </Button>
             <Button variant="primary" busy={openFolder.running} onClick={() => openFolder.start()}>
-              เปิดโฟลเดอร์
+              {t("Open a folder")}
             </Button>
           </>
         }
       />
       <div className="space-y-6">
         <ActionError state={openFolder.state} />
-        {openFolder.running && <Loading label="กำลังอ่านโฟลเดอร์" />}
+        {openFolder.running && <Loading label={t("Reading the folder")} />}
         {remote && <RemoteForm fetchRepo={fetchRepo} />}
-        <Loaded from={workspaces} onRetry={reloadWorkspaces} loading="กำลังโหลด workspace">
+        <Loaded from={workspaces} onRetry={reloadWorkspaces} loading={t("Loading workspaces")}>
           {(list) => (
             <>
               {list.length > 1 && <WorkspaceTable list={list} />}
               {active ? (
                 <WorkspaceDetail key={`${active.id} ${opened}`} info={active} />
               ) : (
-                <Empty title="ยังไม่มี workspace">เปิดโฟลเดอร์ของ project ที่รันบน production หรือดึง snapshot จาก GitHub / GitLab ด้วย token แบบอ่านอย่างเดียว</Empty>
+                <Empty title={t("No workspaces yet")}>{t("Open the folder of the project that runs in production, or fetch a snapshot from GitHub or GitLab with a read-only token")}</Empty>
               )}
             </>
           )}
@@ -78,14 +79,14 @@ function RemoteForm({ fetchRepo }: { fetchRepo: { state: ActionState; start: (re
   return (
     <form
       className="space-y-4 border border-line bg-panel p-4"
-      aria-label="ดึง snapshot จาก GitHub หรือ GitLab"
+      aria-label={t("Fetch a snapshot from GitHub or GitLab")}
       onSubmit={(e) => {
         e.preventDefault();
         fetchRepo.start(repo);
       }}
     >
       <div className="grid grid-cols-[130px_minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.7fr)] items-start gap-3">
-        <Field label="จาก">
+        <Field label={t("From")}>
           {(props) => (
             <select
               {...props}
@@ -101,7 +102,7 @@ function RemoteForm({ fetchRepo }: { fetchRepo: { state: ActionState; start: (re
             </select>
           )}
         </Field>
-        <Field label="API URL" hint="แก้เฉพาะแบบ self-hosted">
+        <Field label="API URL" hint={t("Change only for self-hosted")}>
           {(props) => <input {...props} className="input mono" type="url" required value={repo.baseUrl} onChange={(e) => setRepo({ ...repo, baseUrl: e.target.value })} spellCheck={false} />}
         </Field>
         <Field label="Repository">
@@ -109,19 +110,19 @@ function RemoteForm({ fetchRepo }: { fetchRepo: { state: ActionState; start: (re
             <input {...props} className="input mono" required value={repo.repo} onChange={(e) => setRepo({ ...repo, repo: e.target.value })} placeholder={repo.source === "gitHub" ? "owner/name" : "group/project"} spellCheck={false} autoCapitalize="off" />
           )}
         </Field>
-        <Field label="Branch หรือ commit" hint="เว้นว่างเพื่อใช้ default branch">
+        <Field label={t("Branch or commit")} hint={t("Leave empty for the default branch")}>
           {(props) => <input {...props} className="input mono" value={repo.reference ?? ""} onChange={(e) => setRepo({ ...repo, reference: e.target.value || null })} spellCheck={false} autoCapitalize="off" />}
         </Field>
       </div>
       <div className="flex flex-wrap items-center gap-4">
         <Button type="submit" variant="primary" busy={fetchRepo.running} disabled={repo.repo.trim() === ""}>
-          {fetchRepo.running ? "กำลังดึง" : "ดึง snapshot"}
+          {fetchRepo.running ? t("Fetching") : t("Fetch snapshot")}
         </Button>
         {!hasToken && (
           <p className="text-sm text-ink-2">
-            ยังไม่มี {workspaceSourceLabel[repo.source]} token ดึงได้เฉพาะ public repository{" "}
+            {t("There is no {source} token, so only public repositories can be fetched.", { source: workspaceSourceLabel[repo.source] })}{" "}
             <button type="button" className="link" onClick={() => go({ page: "settings", section: "secrets" })}>
-              ใส่ token
+              {t("Add a token")}
             </button>
           </p>
         )}
@@ -135,17 +136,17 @@ function WorkspaceTable({ list }: { list: WorkspaceInfo[] }) {
   const { active, setActive } = useApp();
   return (
     <fieldset>
-      <legend className="sr-only">Workspace ที่ใช้อยู่</legend>
+      <legend className="sr-only">{t("Active workspace")}</legend>
       <table className="tbl">
         <thead>
           <tr>
             <th className="w-7">
-              <span className="sr-only">ใช้</span>
+              <span className="sr-only">{t("Use")}</span>
             </th>
-            <th>ชื่อ</th>
-            <th className="w-28">ที่มา</th>
+            <th>{t("Name")}</th>
+            <th className="w-28">{t("Source")}</th>
             <th className="w-40">Branch</th>
-            <th className="num w-20">ไฟล์</th>
+            <th className="num w-20">{t("Files")}</th>
           </tr>
         </thead>
         <tbody>
@@ -159,8 +160,8 @@ function WorkspaceTable({ list }: { list: WorkspaceInfo[] }) {
                   {w.label}
                 </label>
               </td>
-              <td>{workspaceSourceLabel[w.source]}</td>
-              <td className="mono wrap-anywhere">{w.branch ?? "ไม่ใช่ git"}</td>
+              <td>{t(workspaceSourceLabel[w.source])}</td>
+              <td className="mono wrap-anywhere">{w.branch ?? t("Not git")}</td>
               <td className="num">{formatCount(w.fileCount)}</td>
             </tr>
           ))}
@@ -194,53 +195,53 @@ function WorkspaceDetail({ info }: { info: WorkspaceInfo }) {
           <Facts
             className="mt-1"
             rows={[
-              ["ที่อยู่", <span className="mono">{info.root}</span>],
-              ["ที่มา", `${workspaceSourceLabel[info.source]}${info.branch ? ` · branch ${info.branch}` : ""}${info.isGit ? "" : " · ไม่มีประวัติ git จึงเทียบกับ commit ไม่ได้"}`],
-              ["ไฟล์", `${formatCount(info.fileCount)} ไฟล์ · config ${info.configFiles.length} ไฟล์`],
+              [t("Location"), <span className="mono">{info.root}</span>],
+              [t("Source"), `${t(workspaceSourceLabel[info.source])}${info.branch ? ` · branch ${info.branch}` : ""}${info.isGit ? "" : ` · ${t("no git history, so it cannot be compared with commits")}`}`],
+              [t("Files"), t("{files} in total · {config} config", { files: formatCount(info.fileCount), config: info.configFiles.length })],
               ["Code index", <IndexState index={info.index} />],
             ]}
           />
         </div>
         <div className="flex flex-col items-end gap-2">
           <Button busy={index?.status === "running"} onClick={buildIndex}>
-            {index?.status === "running" ? "กำลังสร้าง index" : info.index.chunks === 0 ? "สร้าง index" : "อัปเดต index"}
+            {index?.status === "running" ? t("Building index") : info.index.chunks === 0 ? t("Build index") : t("Update index")}
           </Button>
           <Button variant="quiet" small disabled={analysis.resource.status === "loading"} onClick={analysis.reload}>
-            วิเคราะห์ใหม่
+            {t("Analyze again")}
           </Button>
-          <ConfirmButton label="เอาออกจากรายการ" question="เอา workspace นี้ออก? ไฟล์บนดิสก์ยังอยู่" confirm="เอาออก" onConfirm={() => forgetWorkspace(info.id)} />
+          <ConfirmButton label={t("Remove from list")} question={t("Remove this workspace? Files on disk stay")} confirm={t("Remove")} onConfirm={() => forgetWorkspace(info.id)} />
         </div>
       </div>
       <JobError job={index} />
       <Choice
-        label="มุมมอง workspace"
+        label={t("Workspace views")}
         value={tab}
         onChange={setTab}
         options={[
-          { value: "graph", label: "ผังระบบ" },
+          { value: "graph", label: t("System diagram") },
           { value: "config", label: `Config findings${count(ready?.findings.length)}` },
           { value: "dependencies", label: `Dependencies${count(ready?.dependencies.length)}` },
-          { value: "files", label: "Commit และไฟล์ config" },
+          { value: "files", label: t("Commits and config files") },
         ]}
       />
       {tab === "files" ? (
         <Files info={info} />
       ) : (
-        <Loaded from={analysis.resource} onRetry={analysis.reload} loading="กำลังอ่าน config และวาดผัง">
+        <Loaded from={analysis.resource} onRetry={analysis.reload} loading={t("Reading config and drawing the diagram")}>
           {(data) => (
             <div className="space-y-6">
               {tab !== "dependencies" && data.warnings.length > 0 && (
                 <details className="border-l-4 border-warn-line bg-warn-bg px-4 py-2">
-                  <summary className="font-medium">อ่านไม่ได้ {data.warnings.length} ไฟล์ ผลด้านล่างจึงอาจไม่ครบ</summary>
+                  <summary className="font-medium">{tn(data.warnings.length, "{count} file could not be read, so the results below may be incomplete", "{count} files could not be read, so the results below may be incomplete")}</summary>
                   <ul className="mono py-1">
-                    {data.warnings.map((w) => (
-                      <li key={w}>{w}</li>
+                    {data.warnings.map((w, i) => (
+                      <li key={i}>{t(w)}</li>
                     ))}
                   </ul>
                 </details>
               )}
               {tab === "graph" && <ArchGraphView graph={data.graph} />}
-              {tab === "config" && (data.findings.length > 0 ? <Findings items={data.findings} /> : <Empty title="ไม่พบปัญหาใน config ที่อ่านได้" />)}
+              {tab === "config" && (data.findings.length > 0 ? <Findings items={data.findings} /> : <Empty title={t("No problems in the config that could be read")} />)}
               {tab === "dependencies" && <Dependencies id={info.id} data={data} />}
             </div>
           )}
@@ -251,11 +252,11 @@ function WorkspaceDetail({ info }: { info: WorkspaceInfo }) {
 }
 
 function IndexState({ index }: { index: IndexStatus }) {
-  if (index.chunks === 0) return <>ยังไม่ได้สร้าง AI จะเห็นเฉพาะไฟล์ที่อยู่ใน stack trace</>;
-  if (index.embedded === 0) return <>{formatCount(index.chunks)} ชิ้น ค้นด้วย keyword เท่านั้น เลือก embedding model ในตั้งค่าเพื่อค้นตามความหมาย</>;
+  if (index.chunks === 0) return <>{t("Not built yet. AI sees only files named in stack traces")}</>;
+  if (index.embedded === 0) return <>{t("{count} chunks, keyword search only. Choose an embedding model in Settings to search by meaning", { count: formatCount(index.chunks) })}</>;
   return (
     <>
-      {formatCount(index.chunks)} ชิ้น ค้นตามความหมายได้ {formatCount(index.embedded)} ชิ้น ({index.embeddingModel})
+      {t("{count} chunks, {embedded} searchable by meaning ({model})", { count: formatCount(index.chunks), embedded: formatCount(index.embedded), model: index.embeddingModel ?? "" })}
     </>
   );
 }
@@ -269,32 +270,32 @@ function Dependencies({ id, data }: { id: string; data: WorkspaceAnalysis }) {
   const key = `osv ${id}`;
   const check = jobs[key];
   const findings = check?.status === "done" ? check.findings : null;
-  if (data.dependencies.length === 0) return <Empty title="ไม่พบ dependency ที่ระบุเวอร์ชันแน่นอน">แอปอ่านจาก lockfile และ requirements ที่ pin เวอร์ชันไว้เท่านั้น</Empty>;
+  if (data.dependencies.length === 0) return <Empty title={t("No dependencies with exact versions")}>{t("The app reads only lockfiles and requirements with pinned versions")}</Empty>;
   return (
     <>
       <div className="flex flex-wrap items-center gap-4 border-l-4 border-line-strong bg-panel px-4 py-3">
         <Button variant="primary" busy={check?.status === "running"} onClick={() => startJob(key, () => ipc.checkDependencies(id))}>
-          {check?.status === "running" ? "กำลังตรวจกับ OSV.dev" : "ตรวจช่องโหว่กับ OSV.dev"}
+          {check?.status === "running" ? t("Checking with OSV.dev") : t("Check vulnerabilities with OSV.dev")}
         </Button>
         <p className="min-w-0 flex-1 text-sm text-ink-2">
-          เมื่อกด แอปจะส่งชื่อ package และเวอร์ชัน {formatCount(data.dependencies.length)} รายการออกไปที่ OSV.dev ไม่ส่ง source code หรือชื่อ project
+          {t("Pressing this sends package names and versions ({count}) to OSV.dev. Source code and the project name stay here", { count: formatCount(data.dependencies.length) })}
         </p>
       </div>
       <JobError job={check} />
       {findings && (
-        <Section title="ช่องโหว่ที่พบ" meta={`${findings.length} รายการ`}>
-          {findings.length > 0 ? <Findings items={findings} /> : <Empty title="ไม่พบช่องโหว่ที่ OSV.dev รู้จักในเวอร์ชันเหล่านี้" />}
+        <Section title={t("Vulnerabilities found")} meta={tn(findings.length, "{count} finding", "{count} findings")}>
+          {findings.length > 0 ? <Findings items={findings} /> : <Empty title={t("OSV.dev knows no vulnerabilities in these versions")} />}
         </Section>
       )}
-      <Section title="Package ทั้งหมด" meta={`${formatCount(data.dependencies.length)} รายการ`}>
-        <div className="max-h-[420px] overflow-y-auto" tabIndex={0} role="region" aria-label="รายการ package">
+      <Section title={t("All packages")} meta={t("{count} in total", { count: formatCount(data.dependencies.length) })}>
+        <div className="max-h-[420px] overflow-y-auto" tabIndex={0} role="region" aria-label={t("Package list")}>
           <table className="tbl">
             <thead>
               <tr>
-                <th>ชื่อ</th>
-                <th>เวอร์ชัน</th>
+                <th>{t("Name")}</th>
+                <th>{t("Version")}</th>
                 <th>Ecosystem</th>
-                <th>มาจาก</th>
+                <th>{t("Found in")}</th>
               </tr>
             </thead>
             <tbody>
@@ -317,23 +318,23 @@ function Dependencies({ id, data }: { id: string; data: WorkspaceAnalysis }) {
 function Files({ info }: { info: WorkspaceInfo }) {
   return (
     <div className="grid gap-x-10 min-[1160px]:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-      <Section title="Commit ล่าสุด" meta={info.branch ?? undefined}>
+      <Section title={t("Recent commits")} meta={info.branch ?? undefined}>
         {info.recentCommits.length === 0 ? (
-          <p className="text-sm text-ink-2">ไม่มีประวัติ commit</p>
+          <p className="text-sm text-ink-2">{t("No commit history")}</p>
         ) : (
           <ul>
             {info.recentCommits.map((c) => (
               <li key={c.id} className="border-b border-line py-2 text-sm">
                 <p className="font-medium wrap-anywhere">{c.summary}</p>
                 <p className="text-xs text-ink-3 tabular-nums">
-                  <code>{shortCommit(c.id)}</code> · {formatDateTime(c.timestamp)} · {c.files.length} ไฟล์
+                  <code>{shortCommit(c.id)}</code> · {tn(c.files.length, "{date} · {count} file", "{date} · {count} files", { date: formatDateTime(c.timestamp) })}
                 </p>
               </li>
             ))}
           </ul>
         )}
       </Section>
-      <Section title="ไฟล์ config ที่อ่าน" meta={`${info.configFiles.length} ไฟล์`}>
+      <Section title={t("Config files that were read")} meta={tn(info.configFiles.length, "{count} file", "{count} files")}>
         <ul className="mono space-y-1">
           {info.configFiles.map((f) => (
             <li key={f} className="wrap-anywhere">

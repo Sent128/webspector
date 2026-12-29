@@ -1,5 +1,6 @@
 import { useApp } from "../hooks/useApp";
 import { formatShortTime } from "../lib/format";
+import { t } from "../lib/i18n";
 import type { HistoryKind } from "../types/generated/HistoryKind";
 import { Field } from "./ui";
 
@@ -13,7 +14,7 @@ export function HistoryPicker({ kind, label, value, onPick, className }: { kind:
       {(props) => (
         <select {...props} className="input" value={value ?? ""} onChange={(e) => onPick(e.target.value)}>
           <option value="" disabled>
-            เลือกรายการ
+            {t("Choose one")}
           </option>
           {items.map((i) => (
             <option key={i.id} value={i.id}>

@@ -30,7 +30,7 @@ pub fn read<'a>(sources: impl Iterator<Item = &'a Source>, report: &mut Report) 
     for source in sources {
         let instructions = instructions(&source.text);
         if !instructions.iter().any(|i| i.name == "FROM") {
-            report.warnings.push(format!("{}: อ่านไม่สำเร็จ: ไม่พบคำสั่ง FROM", source.path));
+            report.warnings.push(tr!("{path}: could not be read: no FROM instruction found", path = source.path));
             continue;
         }
         files.insert(source.path.clone(), inspect(&source.path, &instructions, report));
@@ -80,7 +80,7 @@ fn inspect(path: &str, instructions: &[Instruction], report: &mut Report) -> Doc
                 let stage = match parent {
                     Some(p) => Stage { name: alias, image: p.image.clone(), user: p.user.clone() },
                     None => {
-                        if image != "scratch" && is_unpinned(&image) { findings.add(&rules::DOCKER_UNPINNED, path, format!("บรรทัด {line}: {image}")); }
+                        if image != "scratch" && is_unpinned(&image) { findings.add(&rules::DOCKER_UNPINNED, path, format!("line {line}: {image}")); }
                         Stage { name: alias, image: (!image.contains('$')).then_some(image), user: None }
                     }
                 };
@@ -89,15 +89,15 @@ fn inspect(path: &str, instructions: &[Instruction], report: &mut Report) -> Doc
             }
             "ARG" => {
                 for (key, value) in pairs(text) {
-                    if is_secret_name(&key) { findings.add(&rules::DOCKER_SECRET_ARG, path, format!("บรรทัด {line}: ARG {key}")); }
+                    if is_secret_name(&key) { findings.add(&rules::DOCKER_SECRET_ARG, path, format!("line {line}: ARG {key}")); }
                     args.insert(key, value);
                 }
             }
             "ENV" => for (key, value) in pairs(text) {
-                if is_literal_secret(&key, &expand(&value, &args)) { findings.add(&rules::DOCKER_SECRET_ENV, path, format!("บรรทัด {line}: ENV {key}")); }
+                if is_literal_secret(&key, &expand(&value, &args)) { findings.add(&rules::DOCKER_SECRET_ENV, path, format!("line {line}: ENV {key}")); }
             },
             "ADD" if ["http://", "https://"].iter().any(|s| text.contains(s)) && !text.contains("--checksum") => {
-                findings.add(&rules::DOCKER_ADD_URL, path, format!("บรรทัด {line}"));
+                findings.add(&rules::DOCKER_ADD_URL, path, format!("line {line}"));
             }
             "USER" => if let Some(stage) = stages.last_mut() { stage.user = Some(expand(text, &args)); },
             "HEALTHCHECK" => file.has_healthcheck = !text.eq_ignore_ascii_case("none"),
@@ -116,7 +116,7 @@ fn inspect(path: &str, instructions: &[Instruction], report: &mut Report) -> Doc
     let user = last.user.as_deref().map(|u| u.split(':').next().unwrap_or(u).trim());
     match user {
         Some("root" | "0") => findings.add(&rules::DOCKER_ROOT, path, "USER root"),
-        None if !safe_base && last.image.as_deref() != Some("scratch") => findings.add(&rules::DOCKER_ROOT, path, format!("ไม่มี USER หลัง FROM ที่บรรทัด {last_from}")),
+        None if !safe_base && last.image.as_deref() != Some("scratch") => findings.add(&rules::DOCKER_ROOT, path, format!("no USER after FROM on line {last_from}")),
         _ => {}
     }
     file.image = last.image;

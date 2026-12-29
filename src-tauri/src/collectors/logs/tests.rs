@@ -468,7 +468,7 @@ fn words_that_look_like_levels_do_not_count() {
 fn unusable_input_is_rejected_with_a_reason() {
     for text in ["", "  \n", "just some prose\nwithout any structure\n", "{\"name\":\"shop\",\"version\":\"1.0\"}", "[{\"level\":", "a\0b"] {
         let e = parse("notes.txt", text).unwrap_err();
-        assert!(matches!(&e, AppError::Invalid(m) if m.contains("notes.txt")), "{text:?} gave {e:?}");
+        assert!(matches!(&e, AppError::Invalid(m) if m.to_string().contains("notes.txt")), "{text:?} gave {e:?}");
     }
 }
 
@@ -506,7 +506,7 @@ fn damaged_json_keeps_what_was_readable() {
     let lines = "{\"level\":\"error\",\"msg\":\"one\"}\n{\"level\":\"err\n{\"level\":\"error\",\"msg\":\"two\"}\n";
     let logs = parse("app.log", lines).unwrap();
     assert_eq!(logs.events.len(), 2);
-    assert!(logs.warnings[0].contains("บรรทัด 2"), "{:?}", logs.warnings);
+    assert!(logs.warnings[0].to_string().contains("line 2"), "{:?}", logs.warnings);
 
     let cut = "[{\"level\":\"error\",\"msg\":\"one\"},\n{\"level\":\"error\",\"msg\":\"tw";
     let logs = parse("app.json", cut).unwrap();

@@ -15,6 +15,7 @@ use serde_json::Value;
 
 use crate::context::frames;
 use crate::error::{AppError, Result};
+use crate::i18n::Message;
 use crate::sanitizer::{Sanitized, Sanitizer, Tally};
 use crate::types::{AgentKind, AgentReport, ArchGraph, ArchitectureReport, BugReport, EdgeOrigin, Language, ProposedEdit, SecurityReport};
 use evidence::Section;
@@ -23,7 +24,7 @@ pub struct Prompt {
     pub system: Sanitized,
     pub user: Sanitized,
     pub tally: Tally,
-    pub omissions: Vec<String>,
+    pub omissions: Vec<Message>,
     pub estimated_tokens: u32,
 }
 
@@ -85,10 +86,10 @@ pub fn build_prompt(
         let body = if cost <= left {
             body
         } else if left > 400 {
-            omissions.push(format!("ตัดบางส่วนของ \"{title}\" ให้พอดีกับเพดาน token"));
+            omissions.push(tr!("Part of \"{title}\" was cut to fit the token limit", title));
             cut(&body, left - 60)
         } else {
-            omissions.push(format!("ไม่ได้ส่ง \"{title}\" เพราะเกินเพดาน token"));
+            omissions.push(tr!("\"{title}\" was left out because it does not fit the token limit", title));
             continue;
         };
         left = left.saturating_sub(estimate_tokens(&body) + 20);
@@ -120,7 +121,7 @@ pub fn parse_report(agent: AgentKind, text: &str) -> Result<AgentReport> {
     fn read<T: DeserializeOwned>(text: &str) -> Result<T> {
         // Servers without schema support may wrap the object in prose or a code fence.
         let object = text.find('{').zip(text.rfind('}')).filter(|(a, b)| a < b).map_or(text, |(a, b)| &text[a..=b]);
-        serde_json::from_str(object).map_err(|e| AppError::Upstream(format!("โมเดลตอบไม่ตรงรูปแบบที่กำหนด ลองส่งอีกครั้งหรือเปลี่ยนโมเดล ({e})")))
+        serde_json::from_str(object).map_err(|e| AppError::Upstream(tr!("The model's answer does not match the expected format. Send it again or choose another model ({error})", error = e)))
     }
     Ok(match agent {
         AgentKind::Architecture => AgentReport::Architecture(read(text)?),

@@ -5,6 +5,7 @@ use reqwest::header::HeaderMap;
 use std::sync::LazyLock;
 
 use super::parse::{Csp, hsts_max_age, text};
+use crate::i18n::Message;
 use crate::types::{CertificateInfo, CookieInfo, CorsInfo, Finding, FindingCategory, Severity, TlsInfo};
 
 const HALF_YEAR: u64 = 180 * 24 * 3600;
@@ -14,19 +15,19 @@ pub fn finding(
     rule: &str,
     severity: Severity,
     category: FindingCategory,
-    title: &str,
-    detail: impl Into<String>,
+    title: Message,
+    detail: Message,
     evidence: Option<String>,
-    remediation: &str,
+    remediation: impl Into<Option<Message>>,
 ) -> Finding {
     Finding {
         rule: rule.into(),
         severity,
         category,
-        title: title.into(),
-        detail: detail.into(),
+        title,
+        detail,
         evidence,
-        remediation: (!remediation.is_empty()).then(|| remediation.into()),
+        remediation: remediation.into(),
         location: None,
     }
 }
@@ -37,7 +38,7 @@ pub fn headers(map: &HeaderMap, https: bool) -> Vec<Finding> {
     // Rules about how a browser renders a page matter little for an API or a file.
     let is_page = text(map, "content-type").is_none_or(|t| t.to_ascii_lowercase().contains("html"));
     let page = |severity| if is_page { severity } else { Severity::Info };
-    let mut add = |rule: &str, severity, title: &str, detail: &str, evidence, remediation: &str| {
+    let mut add = |rule: &str, severity, title: Message, detail: Message, evidence, remediation: Message| {
         found.push(finding(rule, severity, FindingCategory::Headers, title, detail, evidence, remediation));
     };
 
@@ -47,78 +48,78 @@ pub fn headers(map: &HeaderMap, https: bool) -> Vec<Finding> {
     let every = |weak: fn(&Csp) -> bool| !policies.is_empty() && policies.iter().all(weak);
     if policies.is_empty() {
         let detail = if map.contains_key("content-security-policy-report-only") {
-            "มีเพียง Content-Security-Policy-Report-Only ซึ่งรายงานอย่างเดียว ไม่ได้บล็อก script ที่ถูกแทรกเข้ามา"
+            tr!("There is only Content-Security-Policy-Report-Only, which reports but does not block injected scripts")
         } else {
-            "ไม่มี Content-Security-Policy header ถ้ามีช่องโหว่ XSS เบราว์เซอร์จะรัน script ของผู้โจมตีได้ทันที"
+            tr!("There is no Content-Security-Policy header. If the site has an XSS flaw, the browser runs the attacker's script")
         };
         add(
             "headers.csp.missing",
             page(Severity::Medium),
-            "ไม่มี Content-Security-Policy",
+            tr!("No Content-Security-Policy"),
             detail,
             None,
-            "เริ่มจาก Content-Security-Policy-Report-Only: default-src 'self' แล้วเปิดบังคับใช้เมื่อไม่มีรายงานผิดพลาด",
+            tr!("Start with Content-Security-Policy-Report-Only: default-src 'self', then enforce it once the reports are clean"),
         );
     }
     if every(|p| p.script_sources().is_none()) {
         add(
             "headers.csp.scripts-unrestricted",
             page(Severity::Low),
-            "CSP ไม่ได้จำกัดแหล่งที่มาของ script",
-            "CSP ไม่มีทั้ง script-src และ default-src จึงไม่ช่วยป้องกัน XSS",
+            tr!("CSP does not limit where scripts come from"),
+            tr!("The CSP has neither script-src nor default-src, so it does not help against XSS"),
             csp.clone(),
-            "เพิ่ม script-src หรือ default-src",
+            tr!("Add script-src or default-src"),
         );
     }
     if every(Csp::allows_inline_scripts) {
         add(
             "headers.csp.unsafe-inline",
             page(Severity::Medium),
-            "CSP อนุญาต inline script",
-            "'unsafe-inline' ทำให้ script ที่ถูกแทรกในหน้าเว็บทำงานได้ CSP จึงแทบไม่ช่วยป้องกัน XSS",
+            tr!("CSP allows inline scripts"),
+            tr!("'unsafe-inline' lets injected scripts run, so the CSP hardly helps against XSS"),
             csp.clone(),
-            "ใช้ nonce หรือ hash แทน 'unsafe-inline' ใน script-src",
+            tr!("Use a nonce or hash instead of 'unsafe-inline' in script-src"),
         );
     }
     if every(Csp::allows_eval) {
         add(
             "headers.csp.unsafe-eval",
             page(Severity::Low),
-            "CSP อนุญาต eval()",
-            "'unsafe-eval' ให้โค้ดสร้าง script จาก string ได้ ซึ่งเพิ่มช่องทาง XSS",
+            tr!("CSP allows eval()"),
+            tr!("'unsafe-eval' lets code create scripts from strings, which opens more ways to XSS"),
             csp.clone(),
-            "เลิกใช้ eval() และ new Function() แล้วเอา 'unsafe-eval' ออก",
+            tr!("Stop using eval() and new Function(), then remove 'unsafe-eval'"),
         );
     }
     if every(Csp::allows_any_script_host) {
         add(
             "headers.csp.wildcard",
             page(Severity::Medium),
-            "CSP ยอมรับ script จากทุก host",
-            "script-src (หรือ default-src) มี *, http:, https: หรือ data: ผู้โจมตีจึงโหลด script จาก host ใดก็ได้",
+            tr!("CSP accepts scripts from any host"),
+            tr!("script-src (or default-src) has *, http:, https: or data:, so an attacker can load a script from any host"),
             csp.clone(),
-            "ระบุเฉพาะ host ที่ใช้จริง หรือใช้ nonce ร่วมกับ 'strict-dynamic'",
+            tr!("List only the hosts in use, or use a nonce with 'strict-dynamic'"),
         );
     }
 
     if https {
-        const FIX: &str = "ตั้ง Strict-Transport-Security: max-age=31536000; includeSubDomains หลังตรวจว่าทุก subdomain ใช้ HTTPS ได้";
+        let fix = tr!("Set Strict-Transport-Security: max-age=31536000; includeSubDomains after checking that every subdomain works over HTTPS");
         match hsts_max_age(map) {
             None => add(
                 "headers.hsts.missing",
                 Severity::Medium,
-                "ไม่มี HSTS",
-                "ไม่มี Strict-Transport-Security ที่ใช้งานได้ ผู้ใช้ที่เข้าผ่าน http:// ครั้งแรกอาจถูกดักหรือลดระดับการเชื่อมต่อ",
+                tr!("No HSTS"),
+                tr!("There is no valid Strict-Transport-Security. A visitor who first arrives over http:// can be intercepted or downgraded"),
                 text(map, "strict-transport-security"),
-                FIX,
+                fix,
             ),
             Some(age) if age < HALF_YEAR => add(
                 "headers.hsts.short",
                 Severity::Low,
-                "HSTS มีอายุสั้น",
-                "max-age ต่ำกว่า 180 วัน เบราว์เซอร์จะลืมการบังคับ HTTPS เร็วเกินไป",
+                tr!("HSTS lifetime is short"),
+                tr!("max-age is below 180 days, so browsers forget to enforce HTTPS too soon"),
                 text(map, "strict-transport-security"),
-                FIX,
+                fix,
             ),
             Some(_) => {}
         }
@@ -131,10 +132,10 @@ pub fn headers(map: &HeaderMap, https: bool) -> Vec<Finding> {
         add(
             "headers.frame-options.missing",
             page(Severity::Medium),
-            "เว็บอื่นนำหน้านี้ไปใส่ใน iframe ได้",
-            "ไม่มีทั้ง X-Frame-Options ที่ใช้ได้และ CSP frame-ancestors จึงเสี่ยงต่อ clickjacking",
+            tr!("Other sites can put this page in an iframe"),
+            tr!("There is neither a valid X-Frame-Options nor CSP frame-ancestors, so clickjacking is possible"),
             frame_options,
-            "ตั้ง Content-Security-Policy: frame-ancestors 'self' หรือ X-Frame-Options: SAMEORIGIN",
+            tr!("Set Content-Security-Policy: frame-ancestors 'self' or X-Frame-Options: SAMEORIGIN"),
         );
     }
     let nosniff = text(map, "x-content-type-options");
@@ -142,10 +143,10 @@ pub fn headers(map: &HeaderMap, https: bool) -> Vec<Finding> {
         add(
             "headers.content-type-options.missing",
             Severity::Low,
-            "ไม่มี X-Content-Type-Options: nosniff",
-            "เบราว์เซอร์อาจเดาชนิดไฟล์เองและรันไฟล์ที่ผู้ใช้อัปโหลดเป็น script",
+            tr!("No X-Content-Type-Options: nosniff"),
+            tr!("The browser may guess the file type and run an uploaded file as a script"),
             nosniff,
-            "ตั้ง X-Content-Type-Options: nosniff",
+            tr!("Set X-Content-Type-Options: nosniff"),
         );
     }
     let referrer = text(map, "referrer-policy");
@@ -153,29 +154,29 @@ pub fn headers(map: &HeaderMap, https: bool) -> Vec<Finding> {
         add(
             "headers.referrer-policy.missing",
             page(Severity::Low),
-            "ไม่มี Referrer-Policy",
-            "นโยบายการส่ง URL ต้นทางขึ้นกับค่าเริ่มต้นของเบราว์เซอร์แต่ละรุ่น",
+            tr!("No Referrer-Policy"),
+            tr!("How much of the page URL is sent to other sites depends on each browser's default"),
             None,
-            "ตั้ง Referrer-Policy: strict-origin-when-cross-origin",
+            tr!("Set Referrer-Policy: strict-origin-when-cross-origin"),
         );
     } else if referrer.as_deref().and_then(|v| v.rsplit(',').next()).is_some_and(|v| v.trim().eq_ignore_ascii_case("unsafe-url")) {
         add(
             "headers.referrer-policy.unsafe",
             page(Severity::Medium),
-            "Referrer-Policy ส่ง URL เต็มไปยังเว็บอื่น",
-            "unsafe-url ส่ง path และ query string ไปทุกปลายทาง รวมถึงปลายทางที่เป็น http",
+            tr!("Referrer-Policy sends the full URL to other sites"),
+            tr!("unsafe-url sends the path and query string everywhere, including to http destinations"),
             referrer,
-            "ตั้ง Referrer-Policy: strict-origin-when-cross-origin",
+            tr!("Set Referrer-Policy: strict-origin-when-cross-origin"),
         );
     }
     if !map.contains_key("permissions-policy") {
         add(
             "headers.permissions-policy.missing",
             page(Severity::Low),
-            "ไม่มี Permissions-Policy",
-            "ไม่ได้จำกัดการใช้กล้อง ไมโครโฟน และตำแหน่งของหน้าเว็บและ iframe ภายใน",
+            tr!("No Permissions-Policy"),
+            tr!("The page and its iframes are not restricted from using the camera, microphone and location"),
             None,
-            "ปิดความสามารถที่ไม่ได้ใช้ เช่น Permissions-Policy: camera=(), microphone=(), geolocation=()",
+            tr!("Turn off features you do not use, such as Permissions-Policy: camera=(), microphone=(), geolocation=()"),
         );
     }
 
@@ -190,10 +191,10 @@ pub fn headers(map: &HeaderMap, https: bool) -> Vec<Finding> {
         add(
             "headers.version-disclosure",
             Severity::Low,
-            "Header เปิดเผยซอฟต์แวร์หรือเวอร์ชันที่ใช้",
-            "ผู้โจมตีใช้ข้อมูลนี้ค้นหาช่องโหว่ที่ตรงกับเวอร์ชันได้เร็วขึ้น",
+            tr!("Headers reveal the software or version in use"),
+            tr!("Attackers use this to find matching vulnerabilities faster"),
             Some(leaks.join("\n")),
-            "ปิดการแสดงเวอร์ชัน เช่น server_tokens off ใน nginx หรือเอา X-Powered-By ออก",
+            tr!("Hide the version, such as with server_tokens off in nginx, or remove X-Powered-By"),
         );
     }
     found
@@ -205,10 +206,10 @@ pub fn redirect_inside(target: &str) -> Finding {
         "redirect.private-address",
         Severity::High,
         FindingCategory::Config,
-        "เว็บสาธารณะ redirect ไปที่อยู่ภายใน",
-        "ผู้ใช้จากภายนอกเปิดปลายทางนี้ไม่ได้ และทำให้รู้ที่อยู่ของระบบภายใน แอปไม่ตามไปเพราะปลายทางอยู่ในเครื่องหรือเครือข่ายของคุณ",
+        tr!("Public site redirects to an internal address"),
+        tr!("Visitors from outside cannot open this address, and it reveals where internal systems are. The app does not follow it because it is on your computer or network"),
         Some(format!("Location: {target}")),
-        "แก้ redirect ให้ชี้ไปที่ชื่อโดเมนสาธารณะ",
+        tr!("Point the redirect at a public domain name"),
     )
 }
 
@@ -217,36 +218,36 @@ pub fn no_https() -> Finding {
         "tls.https.missing",
         Severity::High,
         FindingCategory::Tls,
-        "หน้าเว็บส่งผ่าน HTTP ที่ไม่เข้ารหัส",
-        "ข้อมูลทั้งหมด รวมถึงรหัสผ่านและ cookie อ่านและแก้ไขได้ระหว่างทาง",
+        tr!("Page is served over unencrypted HTTP"),
+        tr!("Everything, including passwords and cookies, can be read and changed on the way"),
         None,
-        "เปิด HTTPS แล้ว redirect ทุก request จาก http:// ไป https://",
+        tr!("Turn on HTTPS and redirect every http:// request to https://"),
     )
 }
 
 pub fn tls(info: &TlsInfo) -> Vec<Finding> {
     let mut found = Vec::new();
-    let mut add = |rule: &str, severity, title: &str, detail: String, evidence, remediation: &str| {
+    let mut add = |rule: &str, severity, title: Message, detail: Message, evidence, remediation: Message| {
         found.push(finding(rule, severity, FindingCategory::Tls, title, detail, evidence, remediation));
     };
     let certificate = info.certificate.as_ref();
     let expired = certificate.is_some_and(|c| c.days_until_expiry < 0);
     if let Some(c) = certificate {
         let until = c.not_after.format("%Y-%m-%d %H:%M UTC");
-        let expiring = |severity| (severity, format!("เหลือ {} วัน (หมดอายุ {until})", c.days_until_expiry));
-        const RENEW: &str = "ต่ออายุ certificate และตรวจว่าระบบต่ออายุอัตโนมัติทำงาน";
+        let expiring = |severity| (severity, tr!("{days} days left (expires {until})", days = c.days_until_expiry, until));
+        let renew = tr!("Renew the certificate and check that automatic renewal works");
         match c.days_until_expiry {
             ..0 => add(
                 "tls.certificate.expired",
                 Severity::Critical,
-                "Certificate หมดอายุแล้ว",
-                format!("หมดอายุเมื่อ {until} เบราว์เซอร์จะขึ้นหน้าเตือนและผู้ใช้เข้าเว็บไม่ได้ตามปกติ"),
-                info.trust_error.clone(),
-                RENEW,
+                tr!("Certificate has expired"),
+                tr!("It expired on {until}. Browsers show a warning, and visitors cannot reach the site normally", until),
+                info.trust_error.as_ref().map(ToString::to_string),
+                renew,
             ),
             days @ 0..30 => {
                 let (severity, detail) = expiring(if days < 7 { Severity::High } else { Severity::Medium });
-                add("tls.certificate.expiring", severity, "Certificate ใกล้หมดอายุ", detail, None, RENEW);
+                add("tls.certificate.expiring", severity, tr!("Certificate expires soon"), detail, None, renew);
             }
             _ => {}
         }
@@ -254,10 +255,10 @@ pub fn tls(info: &TlsInfo) -> Vec<Finding> {
             add(
                 "tls.certificate.weak",
                 Severity::High,
-                "Certificate ใช้อัลกอริทึมที่อ่อนเกินไป",
+                tr!("Certificate uses a weak algorithm"),
                 weakness,
                 Some(format!("{}, {}", c.public_key, c.signature_algorithm)),
-                "ออก certificate ใหม่ด้วย ECDSA P-256 หรือ RSA 2048 bit ขึ้นไป และลายเซ็น SHA-256",
+                tr!("Issue a new certificate with ECDSA P-256, or RSA of at least 2048 bits, signed with SHA-256"),
             );
         }
     }
@@ -265,32 +266,32 @@ pub fn tls(info: &TlsInfo) -> Vec<Finding> {
         add(
             "tls.certificate.untrusted",
             Severity::Critical,
-            "ระบบปฏิบัติการไม่เชื่อถือ certificate นี้",
-            "ผู้ใช้จะเห็นหน้าเตือน และแยกไม่ออกว่ากำลังคุยกับ server จริงหรือถูกดักกลางทาง".into(),
-            info.trust_error.clone(),
-            "ใช้ certificate จาก CA ที่เชื่อถือได้ ตรงกับชื่อ host และส่ง intermediate certificate ให้ครบ",
+            tr!("The operating system does not trust this certificate"),
+            tr!("Visitors see a warning and cannot tell the real server from an interceptor"),
+            info.trust_error.as_ref().map(ToString::to_string),
+            tr!("Use a certificate from a trusted CA that matches the host name, and send the full intermediate chain"),
         );
     }
     if info.supports_tls12 && !info.supports_tls13 {
         add(
             "tls.version.no-tls13",
             Severity::Low,
-            "ไม่รองรับ TLS 1.3",
-            "Server ใช้ได้ถึง TLS 1.2 เท่านั้น แอปนี้ทดสอบ TLS 1.0 และ 1.1 ไม่ได้ จึงบอกไม่ได้ว่ายังเปิดอยู่หรือไม่".into(),
+            tr!("TLS 1.3 is not supported"),
+            tr!("The server supports only up to TLS 1.2. This app cannot test TLS 1.0 and 1.1, so it is unknown whether they are still on"),
             None,
-            "เปิด TLS 1.3 และตรวจในการตั้งค่า server ว่าปิด TLS 1.0 และ 1.1 แล้ว",
+            tr!("Turn on TLS 1.3, and check in the server's settings that TLS 1.0 and 1.1 are off"),
         );
     }
     found
 }
 
-fn weakness(certificate: &CertificateInfo) -> Option<String> {
+fn weakness(certificate: &CertificateInfo) -> Option<Message> {
     let signature = certificate.signature_algorithm.to_ascii_lowercase();
     if signature.contains("sha1") || signature.contains("md5") {
-        return Some(format!("ลายเซ็น {} ปลอมแปลงได้ในทางปฏิบัติ", certificate.signature_algorithm));
+        return Some(tr!("The {algorithm} signature can be forged in practice", algorithm = certificate.signature_algorithm));
     }
     let bits: u32 = certificate.public_key.strip_prefix("RSA ")?.split(' ').next()?.parse().ok()?;
-    (bits < 2048).then(|| format!("กุญแจ RSA {bits} bit สั้นกว่า 2048 bit ที่เป็นขั้นต่ำ"))
+    (bits < 2048).then(|| tr!("The {bits} bit RSA key is shorter than the 2048 bit minimum", bits))
 }
 
 pub fn cookies(cookies: &[CookieInfo], https: bool) -> Vec<Finding> {
@@ -301,14 +302,14 @@ pub fn cookies(cookies: &[CookieInfo], https: bool) -> Vec<Finding> {
     let same_site = |c: &CookieInfo| c.same_site.as_deref().unwrap_or_default().to_ascii_lowercase();
 
     let mut found = Vec::new();
-    let mut add = |rule: &str, normal, session, title: &str, detail: &str, remediation: &str, lacks: &dyn Fn(&CookieInfo) -> bool| {
+    let mut add = |rule: &str, normal, session, title: Message, detail: Message, remediation: Message, lacks: &dyn Fn(&CookieInfo) -> bool| {
         let names: Vec<_> = cookies.iter().filter(|c| lacks(c)).map(|c| c.name.as_str()).collect();
         if names.is_empty() {
             return;
         }
         let is_session = |name: &&str| SESSION.is_match(name) && !CSRF.is_match(name);
         let severity = if names.iter().any(is_session) { session } else { normal };
-        let shown: Vec<_> = names.iter().map(|n| if n.is_empty() { "(ไม่มีชื่อ)" } else { n }).collect();
+        let shown: Vec<_> = names.iter().map(|n| if n.is_empty() { "(unnamed)" } else { n }).collect();
         found.push(finding(rule, severity, FindingCategory::Cookies, title, detail, Some(shown.join(", ")), remediation));
     };
     if https {
@@ -316,9 +317,9 @@ pub fn cookies(cookies: &[CookieInfo], https: bool) -> Vec<Finding> {
             "cookies.secure.missing",
             Severity::Low,
             Severity::Medium,
-            "Cookie ไม่มี Secure",
-            "เบราว์เซอร์จะส่ง cookie นี้ผ่าน http:// ด้วย ผู้ที่ดักเครือข่ายจึงอ่านได้",
-            "เพิ่ม Secure",
+            tr!("Cookie without Secure"),
+            tr!("The browser also sends this cookie over http://, where anyone on the network can read it"),
+            tr!("Add Secure"),
             &|c| !c.secure && same_site(c) != "none",
         );
     }
@@ -326,27 +327,27 @@ pub fn cookies(cookies: &[CookieInfo], https: bool) -> Vec<Finding> {
         "cookies.samesite.none-insecure",
         Severity::Medium,
         Severity::Medium,
-        "Cookie ใช้ SameSite=None โดยไม่มี Secure",
-        "เบราว์เซอร์รุ่นปัจจุบันปฏิเสธ cookie แบบนี้ ระบบ login หรือ embed อาจใช้ไม่ได้",
-        "เพิ่ม Secure หรือเปลี่ยนเป็น SameSite=Lax",
+        tr!("Cookie with SameSite=None but without Secure"),
+        tr!("Current browsers reject such a cookie, so logins or embeds may not work"),
+        tr!("Add Secure, or change to SameSite=Lax"),
         &|c| !c.secure && same_site(c) == "none",
     );
     add(
         "cookies.httponly.missing",
         Severity::Info,
         Severity::Medium,
-        "Cookie ไม่มี HttpOnly",
-        "JavaScript อ่าน cookie นี้ได้ ถ้ามี XSS ค่าใน cookie จะถูกขโมย",
-        "เพิ่ม HttpOnly ถ้าโค้ดฝั่งหน้าเว็บไม่ต้องอ่าน cookie นี้",
+        tr!("Cookie without HttpOnly"),
+        tr!("JavaScript can read this cookie. An XSS flaw would let an attacker steal it"),
+        tr!("Add HttpOnly if the site's own scripts do not need this cookie"),
         &|c| !c.http_only && !CSRF.is_match(&c.name),
     );
     add(
         "cookies.samesite.missing",
         Severity::Info,
         Severity::Low,
-        "Cookie ไม่ได้ระบุ SameSite",
-        "เบราว์เซอร์บางรุ่นจะส่ง cookie นี้ไปกับ request จากเว็บอื่น ซึ่งเปิดทางให้ CSRF",
-        "ระบุ SameSite=Lax หรือ Strict",
+        tr!("Cookie without SameSite"),
+        tr!("Some browsers send this cookie with requests from other sites, which opens the way to CSRF"),
+        tr!("Set SameSite=Lax or Strict"),
         &|c| !["lax", "strict", "none"].contains(&same_site(c).as_str()),
     );
     found
@@ -362,30 +363,30 @@ pub fn cors(cors: &CorsInfo) -> Option<Finding> {
         (true, _, true) => (
             "cors.reflected-origin.credentials",
             Severity::High,
-            "CORS ยอมรับทุก Origin พร้อม credentials",
-            "Server ตอบ Origin ที่ไม่รู้จักกลับมาและอนุญาต cookie เว็บใดก็ได้จึงอ่านข้อมูลของผู้ใช้ที่ login อยู่ได้",
+            tr!("CORS accepts any Origin with credentials"),
+            tr!("The server echoes an unknown Origin and allows cookies, so any site can read the data of a signed-in user"),
         ),
         (true, _, false) => (
             "cors.reflected-origin",
             Severity::Low,
-            "CORS ตอบกลับ Origin ใดก็ได้",
-            "ทุกเว็บอ่าน response นี้ได้ (ไม่รวม cookie) มีผลเท่ากับการตั้งเป็น *",
+            tr!("CORS echoes any Origin"),
+            tr!("Any site can read this response (without cookies), the same as setting *"),
         ),
         (false, true, true) => (
             "cors.wildcard.credentials",
             Severity::Medium,
-            "CORS ใช้ * คู่กับ credentials",
-            "เบราว์เซอร์ปฏิเสธคู่นี้ การเรียกข้าม origin พร้อม cookie จึงใช้ไม่ได้ และแสดงว่านโยบาย CORS ยังไม่ได้ออกแบบไว้",
+            tr!("CORS uses * with credentials"),
+            tr!("Browsers reject this pair, so cross-origin calls with cookies fail. It also suggests that the CORS policy was not planned"),
         ),
         (false, true, false) => (
             "cors.wildcard",
             Severity::Low,
-            "CORS เปิดให้ทุกเว็บอ่าน response",
-            "ใช้ได้กับข้อมูลสาธารณะเท่านั้น ตรวจว่า endpoint นี้ไม่มีข้อมูลเฉพาะผู้ใช้",
+            tr!("CORS lets any site read the response"),
+            tr!("This is fine only for public data. Check that this endpoint returns nothing specific to a user"),
         ),
         _ => return None,
     };
-    let fix = "ตรวจ Origin กับรายชื่อที่อนุญาต และตอบกลับเฉพาะ Origin ที่อยู่ในรายชื่อ";
+    let fix = tr!("Check Origin against an allowlist and echo only the origins on it");
     Some(finding(rule, severity, FindingCategory::Cors, title, detail, Some(evidence), fix))
 }
 
@@ -395,10 +396,10 @@ pub fn timing(median_ttfb_ms: f64) -> Option<Finding> {
             "performance.ttfb.slow",
             Severity::Low,
             FindingCategory::Performance,
-            "Server ตอบช้า",
-            format!("ค่ามัธยฐานของ TTFB คือ {median_ttfb_ms:.0} ms (เกณฑ์ {SLOW_TTFB_MS:.0} ms) วัดจากเครื่องนี้ จึงรวมเวลาของเครือข่ายด้วย"),
+            tr!("Server responds slowly"),
+            tr!("The median TTFB is {median_ttfb_ms} ms (limit {limit} ms). It was measured from this computer, so it includes network time", median_ttfb_ms = format!("{median_ttfb_ms:.0}"), limit = format!("{SLOW_TTFB_MS:.0}")),
             None,
-            "ดู trace ของ endpoint นี้ และพิจารณา cache หรือ CDN",
+            tr!("Look at a trace of this endpoint, and consider a cache or CDN"),
         )
     })
 }

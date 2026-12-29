@@ -122,7 +122,7 @@ impl Net {
     pub async fn guard_confidential(&self, url: &Url) -> Result<()> {
         self.guard(url).await?;
         if url.scheme() == "http" && !is_local(url).await {
-            return Err(AppError::Invalid(format!("{} ใช้ http ซึ่งไม่เข้ารหัส แอปจึงไม่ส่ง token หรือข้อมูลไป เปลี่ยนเป็น https", host_name(url))));
+            return Err(AppError::Invalid(tr!("{host} uses http, which is not encrypted, so the app does not send a token or evidence to it. Use https", host = host_name(url))));
         }
         Ok(())
     }
@@ -152,10 +152,10 @@ impl Net {
         let failure = match tokio::time::timeout(self.limits.timeout, TcpStream::connect(&addresses[..])).await {
             Ok(Ok(stream)) => return Ok(Connection { stream, connect_time: started.elapsed(), _slot: slot }),
             Ok(Err(error)) => error.to_string(),
-            Err(_) => "หมดเวลารอ".into(),
+            Err(_) => "timed out".into(),
         };
         slot.breaker.record(Outcome::Failure { retry_after: None }, Instant::now(), &self.limits);
-        Err(AppError::Network(format!("เชื่อมต่อ {} ไม่ได้: {failure}", host_name(url))))
+        Err(AppError::Network(tr!("Could not connect to {host}: {reason}", host = host_name(url), reason = failure)))
     }
 
     fn is_offline(&self) -> bool { self.offline.load(Ordering::Relaxed) }
@@ -198,7 +198,7 @@ impl Net {
         };
         let mut slot = state.lock_owned().await;
         slot.breaker.admit(Instant::now()).map_err(|wait| {
-            AppError::CircuitOpen(format!("หยุดส่ง request ไปที่ {host} ชั่วคราว ลองใหม่ได้ในอีก {} วินาที", wait.as_secs() + 1))
+            AppError::CircuitOpen(tr!("Requests to {host} are paused. Try again in {seconds} seconds", host, seconds = wait.as_secs() + 1))
         })?;
         tokio::time::sleep_until(slot.next_start).await;
         let spacing =
@@ -209,15 +209,15 @@ impl Net {
 
     fn describe(&self, host: &str, error: &reqwest::Error) -> AppError {
         if error.is_timeout() {
-            return AppError::Network(format!("{host} ไม่ตอบภายใน {} วินาที", self.limits.timeout.as_secs()));
+            return AppError::Network(tr!("{host} did not answer within {seconds} seconds", host, seconds = self.limits.timeout.as_secs()));
         }
         // The innermost cause has no URL in it, unlike reqwest's own message.
         let mut cause = error.source();
         while let Some(inner) = cause.and_then(|e| e.source()) {
             cause = Some(inner);
         }
-        let cause = cause.map_or_else(|| "ส่ง request ไม่สำเร็จ".into(), ToString::to_string);
-        AppError::Network(format!("เชื่อมต่อ {host} ไม่ได้: {cause}"))
+        let cause = cause.map_or_else(|| "the request could not be sent".into(), ToString::to_string);
+        AppError::Network(tr!("Could not connect to {host}: {reason}", host, reason = cause))
     }
 }
 
@@ -245,13 +245,13 @@ fn require_http(url: &Url) -> Result<()> {
     if matches!(url.scheme(), "http" | "https") && url.has_host() {
         return Ok(());
     }
-    Err(AppError::Invalid(format!("รองรับเฉพาะ http และ https ไม่ใช่ {}", url.scheme())))
+    Err(AppError::Invalid(tr!("Only http and https are supported, not {scheme}", scheme = url.scheme())))
 }
 
 fn host_name(url: &Url) -> String { url.host_str().unwrap_or_default().trim_end_matches('.').to_string() }
 
 fn blocked(host: &str) -> AppError {
-    AppError::OfflineBlocked(format!("โหมด Offline เปิดอยู่ จึงไม่เชื่อมต่อ {host} ซึ่งอยู่นอกเครือข่ายภายใน"))
+    AppError::OfflineBlocked(tr!("Offline mode is on, so the app does not connect to {host}, which is outside the local network", host))
 }
 
 /// Never empty on success.
@@ -261,14 +261,14 @@ async fn resolve(url: &Url) -> Result<Vec<SocketAddr>> {
         Some(Host::Domain(name)) => lookup(name, port).await,
         Some(Host::Ipv4(ip)) => Ok(vec![(ip, port).into()]),
         Some(Host::Ipv6(ip)) => Ok(vec![(ip, port).into()]),
-        None => Err(AppError::Invalid("URL ไม่มี host".into())),
+        None => Err(AppError::Invalid(tr!("The URL has no host"))),
     }
 }
 
 async fn lookup(name: &str, port: u16) -> Result<Vec<SocketAddr>> {
     let found: Vec<_> = tokio::net::lookup_host((name, port)).await.map(Iterator::collect).unwrap_or_default();
     if found.is_empty() {
-        return Err(AppError::Network(format!("หา IP ของ {name} ไม่พบ ตรวจชื่อ host และการเชื่อมต่ออินเทอร์เน็ต")));
+        return Err(AppError::Network(tr!("No IP address was found for {name}. Check the host name and the internet connection", name)));
     }
     Ok(found)
 }

@@ -3,101 +3,157 @@
 use std::fmt::Write;
 
 use crate::error::{AppError, Result};
-use crate::types::{AgentReport, Concern, Diagnosis, ExportFormat, PatchStatus, Severity};
+use crate::i18n::Message;
+use crate::types::{AgentReport, Concern, Confidence, Diagnosis, EdgeOrigin, ExportFormat, ArchGraph, Language, PatchStatus, Severity};
 
-pub fn render(d: &Diagnosis, format: ExportFormat) -> Result<String> {
+pub fn render(d: &Diagnosis, format: ExportFormat, language: Language) -> Result<String> {
     match format {
-        ExportFormat::Json => serde_json::to_string_pretty(d).map_err(|e| AppError::Storage(e.to_string())),
+        ExportFormat::Json => serde_json::to_string_pretty(d).map_err(|e| AppError::Storage(e.to_string().into())),
         ExportFormat::Patch => patch(d),
-        ExportFormat::Markdown => Ok(markdown(d)),
+        ExportFormat::Markdown => Ok(Markdown { out: String::new(), language }.report(d)),
     }
 }
 
 fn patch(d: &Diagnosis) -> Result<String> {
     let diff: String = d.patches.iter().filter(|p| p.status == PatchStatus::Applies).map(|p| p.diff.as_str()).collect();
-    if diff.is_empty() { return Err(AppError::Invalid("รายงานนี้ไม่มี patch ที่ apply ได้".into())); }
+    if diff.is_empty() { return Err(AppError::Invalid(tr!("This report has no patch that applies"))); }
     Ok(diff)
 }
 
-pub fn severity_label(s: Severity) -> &'static str {
-    match s { Severity::Critical => "Critical", Severity::High => "High", Severity::Medium => "Medium", Severity::Low => "Low", Severity::Info => "Info" }
-}
-
-fn status_label(s: PatchStatus) -> &'static str {
+fn severity(s: Severity) -> &'static str {
     match s {
-        PatchStatus::Applies => "apply ได้กับไฟล์ปัจจุบัน",
-        PatchStatus::SearchNotFound => "ไม่พบข้อความเดิมในไฟล์",
-        PatchStatus::Ambiguous => "ข้อความเดิมมีหลายจุดในไฟล์",
-        PatchStatus::TouchesRedacted => "มีข้อมูลลับที่ถูกปิดไว้ ต้องแก้เอง",
-        PatchStatus::FileMissing => "ไม่พบไฟล์นี้",
-        PatchStatus::Unreadable => "อ่านไฟล์นี้เป็นข้อความ UTF-8 ไม่ได้ หรือใหญ่เกิน 1 MB",
-        PatchStatus::OutsideWorkspace => "ไฟล์อยู่นอก workspace",
+        Severity::Critical => "Critical",
+        Severity::High => "High",
+        Severity::Medium => "Medium",
+        Severity::Low => "Low",
+        Severity::Info => "Info",
     }
 }
 
-fn concerns(out: &mut String, title: &str, list: &[Concern]) {
-    let _ = writeln!(out, "## {title}\n");
-    if list.is_empty() { out.push_str("ไม่พบจากหลักฐานที่มี\n\n"); }
-    for c in list {
-        let _ = writeln!(out, "### [{}] {}\n\n{}\n", severity_label(c.severity), c.title, c.explanation);
-        if !c.components.is_empty() { let _ = writeln!(out, "- ส่วนที่เกี่ยวข้อง: {}", c.components.join(", ")); }
-        let _ = writeln!(out, "- ข้อเสนอแนะ: {}\n", c.recommendation);
+fn confidence(c: Confidence) -> Message {
+    match c { Confidence::High => tr!("High confidence"), Confidence::Medium => tr!("Medium confidence"), Confidence::Low => tr!("Low confidence") }
+}
+
+fn status(s: PatchStatus) -> Message {
+    match s {
+        PatchStatus::Applies => tr!("Applies to the current file"),
+        PatchStatus::SearchNotFound => tr!("Original code not found"),
+        PatchStatus::Ambiguous => tr!("Original code found more than once"),
+        PatchStatus::TouchesRedacted => tr!("Touches a redacted value"),
+        PatchStatus::FileMissing => tr!("No such file"),
+        PatchStatus::Unreadable => tr!("File could not be read"),
+        PatchStatus::OutsideWorkspace => tr!("Outside the workspace"),
     }
 }
 
-fn markdown(d: &Diagnosis) -> String {
-    let title = match &d.output { AgentReport::Architecture(_) => "สถาปัตยกรรมระบบ", AgentReport::BugTriage(_) => "สาเหตุของบัค", AgentReport::Security(_) => "ความปลอดภัย" };
-    let mut o = format!("# รายงาน Webspector: {title}\n\n- วันที่: {}\n- โมเดล: {:?} / {}\n\n", d.created_at.format("%Y-%m-%d %H:%M UTC"), d.provider, d.model);
-    match &d.output {
-        AgentReport::Architecture(r) => {
-            let _ = writeln!(o, "## สรุป\n\n{}\n", r.summary);
-            if let Some(g) = &d.graph {
-                o.push_str("## แผนผัง\n\n```mermaid\nflowchart LR\n");
-                let index = |id: &str| g.nodes.iter().position(|n| n.id == id);
-                for (i, n) in g.nodes.iter().enumerate() { let _ = writeln!(o, "  n{i}[\"{}\"]", n.label.replace(['"', '\n'], " ")); }
-                for e in &g.edges {
-                    if let (Some(a), Some(b)) = (index(&e.from), index(&e.to)) {
-                        let arrow = if e.origin == crate::types::EdgeOrigin::Ai { "-.->" } else { "-->" };
-                        let _ = writeln!(o, "  n{a} {arrow} n{b}");
-                    }
+struct Markdown { out: String, language: Language }
+
+impl Markdown {
+    fn t(&self, message: Message) -> String { message.render(self.language) }
+    fn heading(&mut self, level: usize, text: &str) { let _ = writeln!(self.out, "{} {text}\n", "#".repeat(level)); }
+    fn paragraph(&mut self, text: &str) { let _ = writeln!(self.out, "{text}\n"); }
+    fn item(&mut self, message: Message) { let text = self.t(message); let _ = writeln!(self.out, "- {text}"); }
+    fn end_list(&mut self) { self.out.push('\n'); }
+    fn section(&mut self, title: Message) { let title = self.t(title); self.heading(2, &title); }
+
+    fn report(mut self, d: &Diagnosis) -> String {
+        let title = self.t(match &d.output {
+            AgentReport::Architecture(_) => tr!("Webspector report: system architecture"),
+            AgentReport::BugTriage(_) => tr!("Webspector report: root causes"),
+            AgentReport::Security(_) => tr!("Webspector report: security"),
+        });
+        self.heading(1, &title);
+        self.item(tr!("Date: {date}", date = d.created_at.format("%Y-%m-%d %H:%M UTC")));
+        self.item(tr!("Model: {provider} / {model}", provider = format!("{:?}", d.provider), model = d.model));
+        self.end_list();
+
+        let (AgentReport::Architecture(crate::types::ArchitectureReport { summary, .. })
+            | AgentReport::BugTriage(crate::types::BugReport { summary, .. })
+            | AgentReport::Security(crate::types::SecurityReport { summary, .. })) = &d.output;
+        self.section(tr!("Summary"));
+        self.paragraph(summary);
+
+        match &d.output {
+            AgentReport::Architecture(r) => {
+                if let Some(graph) = &d.graph { self.diagram(graph); }
+                self.concerns(tr!("Bottlenecks"), &r.bottlenecks);
+                self.concerns(tr!("Single points of failure"), &r.single_points_of_failure);
+            }
+            AgentReport::BugTriage(r) => {
+                self.section(tr!("Root causes"));
+                for c in &r.root_causes {
+                    let confidence = self.t(confidence(c.confidence));
+                    self.heading(3, &format!("{} ({confidence})", c.title));
+                    self.paragraph(&c.explanation);
+                    for l in &c.locations { let _ = writeln!(self.out, "- `{}:{}` {}", l.file, l.line, l.why); }
+                    for e in &c.evidence { self.item(tr!("Evidence: {text}", text = e)); }
+                    if !c.suspect_commit.is_empty() { self.item(tr!("Suspect commit: {commit}", commit = format!("`{}`", c.suspect_commit))); }
+                    self.end_list();
                 }
-                o.push_str("```\n\n");
+                if !r.verification.is_empty() {
+                    self.section(tr!("How to confirm the fix"));
+                    for v in &r.verification { let _ = writeln!(self.out, "- {v}"); }
+                    self.end_list();
+                }
             }
-            concerns(&mut o, "คอขวด", &r.bottlenecks);
-            concerns(&mut o, "Single point of failure", &r.single_points_of_failure);
-        }
-        AgentReport::BugTriage(r) => {
-            let _ = writeln!(o, "## สรุป\n\n{}\n\n## สาเหตุ\n", r.summary);
-            for c in &r.root_causes {
-                let _ = writeln!(o, "### {} (ความมั่นใจ: {:?})\n\n{}\n", c.title, c.confidence, c.explanation);
-                for l in &c.locations { let _ = writeln!(o, "- `{}:{}` {}", l.file, l.line, l.why); }
-                for e in &c.evidence { let _ = writeln!(o, "- หลักฐาน: {e}"); }
-                if !c.suspect_commit.is_empty() { let _ = writeln!(o, "- commit ที่น่าสงสัย: `{}`", c.suspect_commit); }
-                o.push('\n');
-            }
-            if !r.verification.is_empty() {
-                o.push_str("## วิธียืนยันผลการแก้\n\n");
-                for v in &r.verification { let _ = writeln!(o, "- {v}"); }
-                o.push('\n');
+            AgentReport::Security(r) => {
+                self.section(tr!("Issues"));
+                if r.issues.is_empty() { self.nothing_found(); }
+                for i in &r.issues {
+                    self.heading(3, &format!("[{}] {}", severity(i.severity), i.title));
+                    self.paragraph(&i.explanation);
+                    self.item(tr!("Evidence: {text}", text = i.evidence));
+                    self.item(tr!("Fix: {text}", text = i.remediation));
+                    self.end_list();
+                }
             }
         }
-        AgentReport::Security(r) => {
-            let _ = writeln!(o, "## สรุป\n\n{}\n\n## ประเด็น\n", r.summary);
-            for i in &r.issues {
-                let _ = writeln!(o, "### [{}] {}\n\n{}\n\n- หลักฐาน: {}\n- วิธีแก้: {}\n", severity_label(i.severity), i.title, i.explanation, i.evidence, i.remediation);
-            }
+        self.patches(d);
+        self.out
+    }
+
+    fn nothing_found(&mut self) { let text = self.t(tr!("Nothing found in the evidence")); self.paragraph(&text); }
+
+    fn concerns(&mut self, title: Message, list: &[Concern]) {
+        self.section(title);
+        if list.is_empty() { self.nothing_found(); }
+        for c in list {
+            self.heading(3, &format!("[{}] {}", severity(c.severity), c.title));
+            self.paragraph(&c.explanation);
+            if !c.components.is_empty() { self.item(tr!("Components: {list}", list = c.components.join(", "))); }
+            self.item(tr!("Recommendation: {text}", text = c.recommendation));
+            self.end_list();
         }
     }
-    if !d.patches.is_empty() {
-        o.push_str("## Patch ที่แนะนำ\n\nWebspector ไม่ apply ให้เอง ต้องตรวจทานก่อนใช้\n\n");
+
+    fn diagram(&mut self, graph: &ArchGraph) {
+        self.section(tr!("Diagram"));
+        self.out.push_str("```mermaid\nflowchart LR\n");
+        let index = |id: &str| graph.nodes.iter().position(|n| n.id == id);
+        for (i, n) in graph.nodes.iter().enumerate() { let _ = writeln!(self.out, "  n{i}[\"{}\"]", n.label.replace(['"', '\n'], " ")); }
+        for e in &graph.edges {
+            if let (Some(a), Some(b)) = (index(&e.from), index(&e.to)) {
+                let arrow = if e.origin == EdgeOrigin::Ai { "-.->" } else { "-->" };
+                let _ = writeln!(self.out, "  n{a} {arrow} n{b}");
+            }
+        }
+        self.out.push_str("```\n\n");
+    }
+
+    fn patches(&mut self, d: &Diagnosis) {
+        if d.patches.is_empty() { return; }
+        self.section(tr!("Suggested patches"));
+        let warning = self.t(tr!("Webspector never applies a patch. Review each one before you use it"));
+        self.paragraph(&warning);
         for p in &d.patches {
-            let _ = writeln!(o, "### `{}` ({})\n\n{}\n", p.file, status_label(p.status), p.rationale);
+            let status = self.t(status(p.status));
+            self.heading(3, &format!("`{}` ({status})", p.file));
+            self.paragraph(&p.rationale);
             if !p.diff.is_empty() {
                 // A fence longer than any in the diff, so Markdown files inside cannot close it.
                 let fence = "`".repeat(p.diff.split(|c| c != '`').map(str::len).max().unwrap_or(0).max(2) + 1);
-                let _ = writeln!(o, "{fence}diff\n{}{fence}\n", p.diff);
+                let _ = writeln!(self.out, "{fence}diff\n{}{fence}\n", p.diff);
             }
         }
     }
-    o
 }

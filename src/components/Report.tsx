@@ -4,6 +4,7 @@ import { useAction } from "../hooks/useAction";
 import { useApp } from "../hooks/useApp";
 import { countChanges, parseDiff } from "../lib/diff";
 import { formatCount, formatDateTime, shortCommit } from "../lib/format";
+import { t, tn } from "../lib/i18n";
 import { ipc } from "../lib/ipc";
 import { agentLabel, confidenceLabel, patchStatusLabel, providerLabel } from "../lib/labels";
 import type { AgentReport } from "../types/generated/AgentReport";
@@ -29,13 +30,13 @@ export function Report({ diagnosis: d }: { diagnosis: Diagnosis }) {
       <header className="pb-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h1 className="text-xl">{agentLabel[d.output.agent].name}</h1>
+            <h1 className="text-xl">{t(agentLabel[d.output.agent].name)}</h1>
             <p className="text-sm text-ink-2 tabular-nums">
               {formatDateTime(d.createdAt)} · {providerLabel[d.provider]} · <span className="mono">{d.model}</span>
             </p>
           </div>
           <div className="no-print">
-            <ConfirmButton label="ลบรายงาน" question="ลบถาวร?" confirm="ลบ" onConfirm={() => deleteHistory(d.id)} />
+            <ConfirmButton label={t("Delete report")} question={t("Delete for good?")} confirm={t("Delete")} onConfirm={() => deleteHistory(d.id)} />
           </div>
         </div>
         <Export diagnosis={d} />
@@ -45,13 +46,13 @@ export function Report({ diagnosis: d }: { diagnosis: Diagnosis }) {
       </header>
       <Findings output={d.output} />
       {d.graph && (
-        <Section title="ผังระบบ" meta={`${d.graph.nodes.length} component · ${d.graph.edges.length} การเชื่อมต่อ`}>
+        <Section title={t("System diagram")} meta={t("Components: {components} · Connections: {connections}", { components: d.graph.nodes.length, connections: d.graph.edges.length })}>
           <ArchGraphView graph={d.graph} />
         </Section>
       )}
       {d.output.agent !== "architecture" && <Patches patches={d.patches} edits={d.output.report.edits} />}
       {d.output.agent === "bugTriage" && d.output.report.verification.length > 0 && (
-        <Section title="วิธียืนยันว่าแก้ถูก">
+        <Section title={t("How to confirm the fix")}>
           <ol className="max-w-[78ch] list-decimal space-y-1 pl-5">
             {d.output.report.verification.map((v, i) => (
               <li key={i}>
@@ -62,14 +63,14 @@ export function Report({ diagnosis: d }: { diagnosis: Diagnosis }) {
         </Section>
       )}
       <div className="keep">
-        <Section title="ข้อมูลที่ส่งให้ AI">
+        <Section title={t("Data sent to the AI")}>
           <Facts
             rows={[
-              ["Tokens", `ส่ง ${formatCount(d.inputTokens)} · ได้กลับ ${formatCount(d.outputTokens)}`],
-              ["ปิดบังก่อนส่ง", <RedactionCounts counts={d.redactions} />],
+              ["Tokens", t("Sent {sent} · Received {received}", { sent: formatCount(d.inputTokens), received: formatCount(d.outputTokens) })],
+              [t("Redacted before sending"), <RedactionCounts counts={d.redactions} />],
             ]}
           />
-          <p className="pt-3 text-sm text-ink-2">รายงานนี้เขียนโดย AI ตรวจหลักฐานกับระบบจริงก่อนตัดสินใจ</p>
+          <p className="pt-3 text-sm text-ink-2">{t("AI wrote this report. Check its evidence against the real system before you decide")}</p>
         </Section>
       </div>
     </article>
@@ -103,10 +104,10 @@ function Export({ diagnosis: d }: { diagnosis: Diagnosis }) {
           </Button>
         ))}
         <Button small busy={print.running} onClick={() => print.start()}>
-          พิมพ์หรือบันทึก PDF
+          {t("Print or save as PDF")}
         </Button>
         <span role="status" className="mono text-ink-2 wrap-anywhere">
-          {saved && `บันทึกที่ ${saved}`}
+          {saved && t("Saved to {path}", { path: saved })}
         </span>
       </div>
       <div className="pt-2 empty:hidden">
@@ -121,9 +122,9 @@ function Findings({ output }: { output: AgentReport }) {
   switch (output.agent) {
     case "bugTriage":
       return (
-        <Section title="Root cause ที่เป็นไปได้" meta="เรียงจากมั่นใจมากไปน้อย">
+        <Section title={t("Possible root causes")} meta={t("Most confident first")}>
           {output.report.rootCauses.length === 0 ? (
-            <Empty title="AI หาต้นตอไม่ได้จากข้อมูลชุดนี้">ลองเพิ่ม workspace ที่มีโค้ดตรงกับ production หรือเลือกกลุ่ม error ที่มี stack trace</Empty>
+            <Empty title={t("AI found no root cause in this data")}>{t("Try adding a workspace whose code matches production, or choose error groups that have a stack trace")}</Empty>
           ) : (
             <ol>
               {output.report.rootCauses.map((c, i) => (
@@ -136,14 +137,14 @@ function Findings({ output }: { output: AgentReport }) {
     case "architecture":
       return (
         <>
-          <Concerns title="Bottlenecks" none="ไม่พบ bottleneck จากข้อมูลชุดนี้" items={output.report.bottlenecks} />
-          <Concerns title="Single points of failure" none="ไม่พบ single point of failure จากข้อมูลชุดนี้" items={output.report.singlePointsOfFailure} />
+          <Concerns title="Bottlenecks" none={t("No bottlenecks found in this data")} items={output.report.bottlenecks} />
+          <Concerns title="Single points of failure" none={t("No single points of failure found in this data")} items={output.report.singlePointsOfFailure} />
         </>
       );
     case "security":
       return (
-        <Section title="ความเสี่ยง" meta={`${output.report.issues.length} รายการ เรียงจากรุนแรงที่สุด`}>
-          {output.report.issues.length === 0 ? <Empty title="AI ไม่พบความเสี่ยงจากข้อมูลชุดนี้" /> : output.report.issues.map((issue, i) => <Issue key={i} issue={issue} />)}
+        <Section title={t("Risks")} meta={tn(output.report.issues.length, "{count} risk, worst first", "{count} risks, worst first")}>
+          {output.report.issues.length === 0 ? <Empty title={t("AI found no risks in this data")} /> : output.report.issues.map((issue, i) => <Issue key={i} issue={issue} />)}
         </Section>
       );
   }
@@ -165,7 +166,7 @@ function ConfidenceTag({ confidence }: { confidence: Confidence }) {
           <circle key={n} cx={n * 10 - 5} cy="4" r="3.5" stroke="currentColor" fill={n <= CONFIDENCE_FILL[confidence] ? "currentColor" : "none"} />
         ))}
       </svg>
-      {confidenceLabel[confidence]}
+      {t(confidenceLabel[confidence])}
     </span>
   );
 }
@@ -183,7 +184,7 @@ function Cause({ cause: c, rank }: { cause: RootCause; rank: number }) {
         </div>
         <Prose>{c.explanation}</Prose>
         {c.locations.length > 0 && (
-          <Labelled label="ตำแหน่งในโค้ด">
+          <Labelled label={t("Where in the code")}>
             <ul className="space-y-1 text-sm">
               {c.locations.map((l, i) => (
                 <li key={i}>
@@ -197,7 +198,7 @@ function Cause({ cause: c, rank }: { cause: RootCause; rank: number }) {
           </Labelled>
         )}
         {c.evidence.length > 0 && (
-          <Labelled label="หลักฐาน">
+          <Labelled label={t("Evidence")}>
             <ul className="space-y-1.5">
               {c.evidence.map((e, i) => (
                 <li key={i} className="code">
@@ -209,7 +210,7 @@ function Cause({ cause: c, rank }: { cause: RootCause; rank: number }) {
         )}
         {c.suspectCommit && (
           <p className="text-sm">
-            <span className="text-ink-3">Commit ที่น่าสงสัย </span>
+            <span className="text-ink-3">{t("Suspect commit")} </span>
             <code title={c.suspectCommit}>{shortCommit(c.suspectCommit)}</code>
           </p>
         )}
@@ -246,7 +247,7 @@ function Row({ severity, title, children }: { severity: Severity; title: string;
 function Advice({ children }: { children: string }) {
   return (
     <p className="max-w-[78ch] text-sm">
-      <span className="font-semibold">วิธีแก้ </span>
+      <span className="font-semibold">{t("How to fix")} </span>
       <RedactedText text={children} />
     </p>
   );
@@ -254,7 +255,7 @@ function Advice({ children }: { children: string }) {
 
 function Concerns({ title, none, items }: { title: string; none: string; items: Concern[] }) {
   return (
-    <Section title={title} meta={items.length > 0 ? `${items.length} จุด` : undefined}>
+    <Section title={title} meta={items.length > 0 ? tn(items.length, "{count} item", "{count} items") : undefined}>
       {items.length === 0 && <p className="text-sm text-ink-2">{none}</p>}
       {items.map((c, i) => (
         <Row key={i} severity={c.severity} title={c.title}>
@@ -286,13 +287,13 @@ const patchPath = (file: string) => file.trim().replace(/^(\.\/)+/, "").replaceA
 
 function Patches({ patches, edits }: { patches: PatchFile[]; edits: ProposedEdit[] }) {
   return (
-    <Section title="Patch ที่เสนอ" meta={patches.length > 0 ? `${patches.length} ไฟล์` : undefined}>
+    <Section title={t("Suggested patches")} meta={patches.length > 0 ? tn(patches.length, "{count} file", "{count} files") : undefined}>
       {patches.length === 0 ? (
-        <p className="text-sm text-ink-2">AI ไม่ได้เสนอการแก้ไฟล์</p>
+        <p className="text-sm text-ink-2">{t("AI suggested no file changes")}</p>
       ) : (
         <>
           <p className="max-w-[78ch] border-l-4 border-accent pl-3 text-sm">
-            <strong>Webspector ไม่แก้ไฟล์และไม่ apply patch ให้</strong> คัดลอกหรือ export แล้ว review และทดสอบก่อนใช้ <code>git apply</code> เอง
+            <strong>{t("Webspector never edits files or applies patches.")}</strong> {t("Copy or export them, then review and test before you run")} <code>git apply</code> {t("yourself")}
           </p>
           <div className="space-y-7 pt-5">
             {patches.map((p, i) => (
@@ -319,22 +320,22 @@ function Patch({ patch: p, edit }: { patch: PatchFile; edit: ProposedEdit | unde
               <span className="font-semibold text-ok">+{added}</span> <span className="font-semibold text-critical">-{removed}</span>
             </span>
           )}
-          <span className={applies ? "text-ink-2" : "font-semibold text-high"}>{status.name}</span>
-          {applies && <CopyButton text={p.diff} label="คัดลอก diff" />}
+          <span className={applies ? "text-ink-2" : "font-semibold text-high"}>{t(status.name)}</span>
+          {applies && <CopyButton text={p.diff} label={t("Copy diff")} />}
         </div>
       </div>
       <p className="max-w-[78ch] pb-2 text-sm">
         <RedactedText text={p.rationale} />
       </p>
       {applies ? (
-        <DiffView diff={p.diff} label={`Diff ของ ${p.file}`} />
+        <DiffView diff={p.diff} label={t("Diff of {file}", { file: p.file })} />
       ) : (
         <div className="border-l-4 border-warn-line bg-warn-bg px-4 py-2.5 text-sm">
-          <p className="max-w-[78ch]">{status.why}</p>
+          {status.why && <p className="max-w-[78ch]">{t(status.why)}</p>}
           {!p.diff && edit && <RawEdit edit={edit} />}
         </div>
       )}
-      {!applies && p.diff && <DiffView diff={p.diff} label={`Diff ของ ${p.file} ที่ปิดข้อมูลลับแล้ว`} />}
+      {!applies && p.diff && <DiffView diff={p.diff} label={t("Diff of {file} with secrets redacted", { file: p.file })} />}
     </section>
   );
 }
@@ -343,7 +344,7 @@ function Patch({ patch: p, edit }: { patch: PatchFile; edit: ProposedEdit | unde
 function RawEdit({ edit }: { edit: ProposedEdit }) {
   return (
     <details className="pt-1">
-      <summary className="font-medium">ดูสิ่งที่ AI เสนอ</summary>
+      <summary className="font-medium">{t("Show what AI suggested")}</summary>
       <div className="mt-2 border border-line bg-panel">
         {edit.search.split("\n").map((text, i) => (
           <DiffRow key={`d${i}`} line={{ kind: "del", oldNo: null, text }} />

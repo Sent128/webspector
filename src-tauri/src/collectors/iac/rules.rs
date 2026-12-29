@@ -24,7 +24,7 @@ impl Findings {
         let mut findings: Vec<Finding> = self.0.into_iter().map(|(rule, file, places)| {
             let hidden = places.len().saturating_sub(MAX_PLACES);
             let mut evidence = places[..places.len() - hidden].join(", ");
-            if hidden > 0 { evidence += &format!(" และอีก {hidden} จุด"); }
+            if hidden > 0 { evidence += &format!(" and {hidden} more"); }
             Finding {
                 rule: rule.id.into(),
                 severity: rule.severity,
@@ -59,139 +59,139 @@ macro_rules! rules {
 
 rules! {
     DOCKER_ROOT = "config.docker.root-user", Medium,
-        "Container รันด้วย root",
-        "Stage สุดท้ายไม่มี USER หรือกำหนดเป็น root ถ้าแอปถูกเจาะ ผู้โจมตีจะได้สิทธิ์ root ภายใน container",
-        "เพิ่ม USER ที่ไม่ใช่ root ก่อน CMD เช่น USER node หรือสร้าง user ใหม่ด้วย adduser";
+        "Container runs as root",
+        "The final stage has no USER or sets it to root. If the app is compromised, the attacker is root inside the container",
+        "Add a USER other than root before CMD, such as USER node, or create one with adduser";
     DOCKER_UNPINNED = "config.docker.unpinned-image", Low,
-        "Base image ไม่ระบุเวอร์ชัน",
-        "ใช้ tag latest หรือไม่มี tag ทำให้ build แต่ละครั้งอาจได้ image คนละตัว",
-        "ระบุ tag ที่ชัดเจน เช่น node:22.11-alpine หรือใช้ digest (@sha256:...)";
+        "Base image has no version",
+        "It uses the latest tag or no tag, so each build may get a different image",
+        "Give an exact tag, such as node:22.11-alpine, or a digest (@sha256:...)";
     DOCKER_SECRET_ENV = "config.docker.secret-in-env", High,
-        "มี secret เขียนไว้ใน ENV",
-        "ค่าใน ENV ติดไปกับ image ใครที่ pull image ได้ก็อ่านค่านี้ได้",
-        "เปลี่ยน secret ตัวนี้ แล้วส่งค่าตอนรัน container หรือใช้ secret manager แทน";
+        "Secret written in ENV",
+        "ENV values stay in the image. Anyone who can pull it can read them",
+        "Rotate this secret, then pass it when the container starts or use a secret manager";
     DOCKER_SECRET_ARG = "config.docker.secret-in-arg", Medium,
-        "ส่ง secret ผ่าน ARG",
-        "ค่าของ build argument ค้างอยู่ใน image history และอ่านได้ด้วย docker history",
-        "ใช้ RUN --mount=type=secret แทน ARG";
+        "Secret passed through ARG",
+        "Build arguments stay in the image history, where docker history shows them",
+        "Use RUN --mount=type=secret instead of ARG";
     DOCKER_ADD_URL = "config.docker.add-url", Low,
-        "ADD ดาวน์โหลดไฟล์จาก URL โดยไม่ตรวจ checksum",
-        "ถ้าไฟล์ปลายทางถูกเปลี่ยน image จะได้ไฟล์ใหม่ไปโดยไม่มีใครรู้",
-        "ใช้ ADD --checksum=sha256:... หรือดาวน์โหลดด้วย curl แล้วตรวจ checksum";
+        "ADD downloads from a URL without a checksum",
+        "If the file at that URL changes, the image silently gets the new one",
+        "Use ADD --checksum=sha256:..., or download with curl and verify the checksum";
 
     COMPOSE_PRIVILEGED = "config.compose.privileged", High,
-        "Container รันแบบ privileged",
-        "privileged ให้สิทธิ์เกือบเท่า root ของเครื่อง host",
-        "ลบ privileged แล้วเพิ่มเฉพาะ capability ที่ต้องใช้ผ่าน cap_add";
+        "Container runs privileged",
+        "Privileged mode grants nearly the same rights as root on the host",
+        "Remove privileged and add only the capabilities you need with cap_add";
     COMPOSE_SOCKET = "config.compose.docker-socket", High,
-        "Mount docker.sock เข้า container",
-        "ใครที่คุม container นี้ได้ จะสั่ง Docker ของ host ได้ทั้งหมด แม้ mount แบบ read-only",
-        "เอา mount นี้ออก หรือวาง docker-socket-proxy ที่จำกัดคำสั่งไว้ข้างหน้า";
+        "docker.sock is mounted in the container",
+        "Whoever controls this container controls Docker on the host, even when the mount is read-only",
+        "Remove the mount, or put a docker-socket-proxy that limits commands in front of it";
     COMPOSE_PUBLIC_DATASTORE = "config.compose.public-datastore-port", Medium,
-        "เปิด port ของ database/cache/queue ทุก network interface",
-        "port ที่ไม่ระบุ IP จะเปิดบน 0.0.0.0 และ Docker ข้ามกฎของ ufw จึงอาจเข้าถึงได้จากภายนอก",
-        "ลบ ports ถ้าใช้แค่ภายใน network ของ compose หรือผูกกับ 127.0.0.1 เช่น 127.0.0.1:5432:5432";
+        "Database, cache or queue port open on every network interface",
+        "A port without an IP binds to 0.0.0.0, and Docker bypasses ufw rules, so it may be reachable from outside",
+        "Remove ports if only the compose network needs it, or bind it to 127.0.0.1, such as 127.0.0.1:5432:5432";
     COMPOSE_NO_HEALTHCHECK = "config.compose.no-healthcheck", Info,
-        "Service ไม่มี healthcheck",
-        "Docker รู้แค่ว่า process ยังรันอยู่ ไม่รู้ว่าแอปตอบได้จริงหรือไม่",
-        "เพิ่ม healthcheck แล้วใช้ depends_on แบบ condition: service_healthy";
+        "Service has no healthcheck",
+        "Docker only knows that the process runs, not whether the app can answer",
+        "Add a healthcheck and use depends_on with condition: service_healthy";
     COMPOSE_NO_RESTART = "config.compose.no-restart", Info,
-        "Service ไม่มี restart policy",
-        "ถ้า process ล่มหรือเครื่อง reboot container จะไม่กลับมารันเอง",
-        "เพิ่ม restart: unless-stopped";
+        "Service has no restart policy",
+        "If the process dies or the machine reboots, the container does not come back by itself",
+        "Add restart: unless-stopped";
     COMPOSE_HOST_NETWORK = "config.compose.host-network", Medium,
-        "Container ใช้ host network",
-        "ทุก port ที่แอปเปิดจะออกบนเครื่อง host โดยตรง และ container เข้าถึง service ใน localhost ของ host ได้",
-        "ใช้ bridge network แล้ว publish เฉพาะ port ที่จำเป็น";
+        "Container uses the host network",
+        "Every port the app opens is exposed on the host, and the container can reach services on the host's localhost",
+        "Use a bridge network and publish only the ports you need";
     COMPOSE_UNPINNED = "config.compose.unpinned-image", Low,
-        "Image ไม่ระบุเวอร์ชัน",
-        "ใช้ tag latest หรือไม่มี tag การ pull ครั้งถัดไปอาจได้เวอร์ชันใหม่ที่ไม่เข้ากัน",
-        "ระบุ tag ที่ชัดเจน เช่น redis:7.4-alpine";
+        "Image has no version",
+        "It uses the latest tag or no tag, so the next pull may bring an incompatible version",
+        "Give an exact tag, such as redis:7.4-alpine";
     COMPOSE_SECRET = "config.compose.hardcoded-secret", Medium,
-        "มี secret เขียนไว้ใน compose file",
-        "ค่านี้ถูกเก็บใน Git ทุกคนที่เข้าถึง repository อ่านได้",
-        "ย้ายค่าไปไว้ใน .env ที่ไม่ commit หรือใช้ secrets ของ compose แล้วเปลี่ยน secret เดิม";
+        "Secret written in the compose file",
+        "This value is stored in Git, where everyone with access to the repository can read it",
+        "Move it to an uncommitted .env file or to compose secrets, then rotate the old secret";
 
     K8S_PRIVILEGED = "config.k8s.privileged", High,
-        "Container รันแบบ privileged",
-        "privileged ให้สิทธิ์เกือบเท่า root ของ node",
-        "ลบ privileged: true แล้วเพิ่มเฉพาะ capability ที่ต้องใช้";
+        "Container runs privileged",
+        "Privileged mode grants nearly the same rights as root on the node",
+        "Remove privileged: true and add only the capabilities you need";
     K8S_ROOT = "config.k8s.run-as-root", Medium,
-        "กำหนดให้ container รันด้วย root",
-        "มี runAsUser: 0 ถ้าแอปถูกเจาะ ผู้โจมตีจะได้สิทธิ์ root ภายใน container",
-        "ใช้ runAsNonRoot: true และ runAsUser ที่ไม่ใช่ 0";
+        "Container is set to run as root",
+        "It has runAsUser: 0. If the app is compromised, the attacker is root inside the container",
+        "Use runAsNonRoot: true and a runAsUser other than 0";
     K8S_MAY_ROOT = "config.k8s.root-allowed", Low,
-        "ไม่ได้ห้าม container รันด้วย root",
-        "ไม่มี runAsNonRoot ถ้า image ไม่ได้กำหนด USER ไว้ container จะรันด้วย root",
-        "เพิ่ม securityContext.runAsNonRoot: true";
+        "Container may run as root",
+        "There is no runAsNonRoot. If the image sets no USER, the container runs as root",
+        "Add securityContext.runAsNonRoot: true";
     K8S_NO_LIMITS = "config.k8s.no-resource-limits", Low,
-        "Container ไม่มี resource limits",
-        "container ที่ใช้ memory เกินจะแย่งทรัพยากรของ pod อื่นบน node เดียวกัน",
-        "กำหนด resources.requests และ resources.limits.memory";
+        "Container has no resource limits",
+        "A container that uses too much memory takes resources from other pods on the same node",
+        "Set resources.requests and resources.limits.memory";
     K8S_NO_PROBES = "config.k8s.no-probes", Low,
-        "Container ไม่มี readiness และ liveness probe",
-        "Kubernetes จะส่ง traffic เข้า pod ก่อนแอปพร้อม และไม่ restart เมื่อแอปค้าง",
-        "เพิ่ม readinessProbe และ livenessProbe";
+        "Container has no readiness or liveness probe",
+        "Kubernetes sends traffic before the app is ready and does not restart it when it hangs",
+        "Add a readinessProbe and a livenessProbe";
     K8S_SINGLE_REPLICA = "config.k8s.single-replica", Low,
-        "Service ที่รับ traffic มี replica เดียว",
-        "ถ้า pod หรือ node ล่ม service นี้จะหยุดให้บริการจนกว่า pod ใหม่จะพร้อม",
-        "ตั้ง replicas อย่างน้อย 2 หรือใช้ HorizontalPodAutoscaler ที่ minReplicas ตั้งแต่ 2";
+        "Service with traffic has a single replica",
+        "If the pod or its node fails, the service is down until a new pod is ready",
+        "Set at least 2 replicas, or use a HorizontalPodAutoscaler with minReplicas of 2 or more";
     K8S_UNPINNED = "config.k8s.unpinned-image", Low,
-        "Image ไม่ระบุเวอร์ชัน",
-        "ใช้ tag latest หรือไม่มี tag pod แต่ละตัวอาจรันคนละเวอร์ชัน และ rollback ไม่ได้",
-        "ระบุ tag ที่ชัดเจนหรือ digest";
+        "Image has no version",
+        "It uses the latest tag or no tag, so pods may run different versions and a rollback is impossible",
+        "Give an exact tag or a digest";
     K8S_HOST_PATH = "config.k8s.host-path", Medium,
-        "Mount hostPath จาก node",
-        "pod อ่านหรือเขียนไฟล์ของ node ได้โดยตรง และข้อมูลหายเมื่อ pod ย้าย node",
-        "ใช้ PersistentVolumeClaim, configMap หรือ emptyDir แทน";
+        "hostPath mounted from the node",
+        "The pod can read or write files on the node directly, and the data is lost when the pod moves",
+        "Use a PersistentVolumeClaim, configMap or emptyDir instead";
     K8S_HOST_NETWORK = "config.k8s.host-network", Medium,
-        "Pod ใช้ host network",
-        "pod เห็น network ของ node ทั้งหมดและข้าม NetworkPolicy",
-        "ลบ hostNetwork: true แล้วเปิด port ผ่าน Service";
+        "Pod uses the host network",
+        "The pod sees the node's whole network and bypasses NetworkPolicy",
+        "Remove hostNetwork: true and expose ports through a Service";
     K8S_SECRET = "config.k8s.hardcoded-secret", Medium,
-        "มี secret เขียนไว้ใน manifest",
-        "ค่านี้ถูกเก็บใน Git ทุกคนที่เข้าถึง repository อ่านได้ ค่าใน Secret เป็นแค่ base64 ไม่ใช่การเข้ารหัส",
-        "ใช้ secretKeyRef กับ External Secrets หรือ Sealed Secrets แล้วเปลี่ยน secret เดิม";
+        "Secret written in the manifest",
+        "This value is stored in Git, where everyone with access to the repository can read it. Values in a Secret are only base64, not encrypted",
+        "Use secretKeyRef with External Secrets or Sealed Secrets, then rotate the old secret";
 
     TF_ADMIN_PORT = "config.terraform.open-admin-port", High,
-        "เปิด port สำหรับผู้ดูแลหรือ database ให้ทั้งอินเทอร์เน็ต",
-        "กฎ ingress อนุญาต 0.0.0.0/0 เข้า port ที่ไม่ควรเปิดสู่ internet ดูเลข port ในหลักฐาน",
-        "จำกัด CIDR ให้เหลือเฉพาะ VPN หรือ bastion หรืออ้างถึง security group ของแอปแทน";
+        "Admin or database port open to the whole internet",
+        "An ingress rule lets 0.0.0.0/0 reach a port that should not face the internet. The evidence shows the port",
+        "Limit the CIDR to a VPN or bastion, or refer to the app's security group instead";
     TF_OPEN_INGRESS = "config.terraform.open-ingress", Medium,
-        "เปิด port ที่ไม่ใช่ 80/443 ให้ทั้งอินเทอร์เน็ต",
-        "กฎ ingress อนุญาต 0.0.0.0/0 เข้า port ที่ไม่ใช่เว็บมาตรฐาน",
-        "จำกัด CIDR หรือให้ traffic ผ่าน load balancer ที่ port 443";
+        "Port other than 80 or 443 open to the whole internet",
+        "An ingress rule lets 0.0.0.0/0 reach a port that is not a standard web port",
+        "Limit the CIDR, or route traffic through a load balancer on port 443";
     TF_PUBLIC_DB = "config.terraform.public-database", High,
-        "Database เข้าถึงได้จากอินเทอร์เน็ต",
-        "database มี public IP ความปลอดภัยจึงเหลือแค่รหัสผ่านกับ firewall",
-        "ตั้ง publicly_accessible = false หรือใช้ private IP แล้วเชื่อมผ่าน VPC";
+        "Database reachable from the internet",
+        "The database has a public IP, so only the password and the firewall protect it",
+        "Set publicly_accessible = false, or use a private IP and connect through the VPC";
     TF_UNENCRYPTED = "config.terraform.unencrypted-storage", Medium,
-        "Storage ไม่ได้เข้ารหัส",
-        "ไม่ได้เปิด encryption at rest และค่าเริ่มต้นของ resource นี้คือไม่เข้ารหัส",
-        "ตั้ง storage_encrypted = true หรือ encrypted = true (resource เดิมอาจต้องสร้างใหม่จาก snapshot)";
+        "Storage is not encrypted",
+        "Encryption at rest is off, and it is off by default for this resource",
+        "Set storage_encrypted = true or encrypted = true (an existing resource may have to be recreated from a snapshot)";
     TF_PUBLIC_BUCKET = "config.terraform.public-bucket", High,
-        "Bucket เปิดให้คนทั่วไปเข้าถึง",
-        "ACL หรือ IAM ของ bucket อนุญาตให้ทุกคนอ่านหรือเขียน object ได้",
-        "ใช้ ACL แบบ private และเสิร์ฟไฟล์ผ่าน CDN ที่มี origin access control";
+        "Bucket open to the public",
+        "The bucket's ACL or IAM lets anyone read or write objects",
+        "Use a private ACL and serve files through a CDN with origin access control";
     TF_IAM_WILDCARD = "config.terraform.iam-wildcard", High,
-        "IAM policy ให้สิทธิ์ทุกอย่าง",
-        "policy อนุญาต action * บน resource * ถ้า credential หลุด ผู้โจมตีจะคุมได้ทั้ง account",
-        "ระบุเฉพาะ action และ resource ที่ใช้จริง";
+        "IAM policy allows everything",
+        "The policy allows action * on resource *. If the credential leaks, the attacker controls the whole account",
+        "List only the actions and resources in use";
     TF_SECRET = "config.terraform.hardcoded-secret", High,
-        "มี secret เขียนไว้ในไฟล์ Terraform",
-        "ค่านี้ถูกเก็บทั้งใน Git และใน state file",
-        "ใช้ variable แบบ sensitive หรืออ่านจาก secret manager แล้วเปลี่ยน secret เดิม";
+        "Secret written in a Terraform file",
+        "This value is stored both in Git and in the state file",
+        "Use a sensitive variable or read it from a secret manager, then rotate the old secret";
 
     NGINX_OLD_TLS = "config.nginx.old-tls", Medium,
-        "เปิดใช้ TLS เวอร์ชันเก่า",
-        "ssl_protocols ยังรับรุ่นที่ต่ำกว่า TLS 1.2 ซึ่งถูกยกเลิกแล้ว (RFC 8996)",
-        "ตั้ง ssl_protocols TLSv1.2 TLSv1.3;";
+        "Old TLS versions enabled",
+        "ssl_protocols still accepts versions below TLS 1.2, which are deprecated (RFC 8996)",
+        "Set ssl_protocols TLSv1.2 TLSv1.3;";
     NGINX_AUTOINDEX = "config.nginx.autoindex", Low,
-        "เปิด directory listing",
-        "autoindex on ทำให้ใครก็เห็นรายชื่อไฟล์ใน directory ที่ไม่มีหน้า index",
-        "ลบ autoindex on ถ้าไม่ได้ตั้งใจให้เป็นหน้าดาวน์โหลดไฟล์";
+        "Directory listing enabled",
+        "autoindex on lets anyone list the files in a directory without an index page",
+        "Remove autoindex on unless this is meant to be a download page";
     NGINX_VERSION = "config.nginx.server-tokens", Low,
-        "nginx เปิดเผยเวอร์ชัน",
-        "server_tokens on ส่งเลขเวอร์ชันของ nginx ใน header และหน้า error",
-        "ตั้ง server_tokens off;";
+        "nginx reveals its version",
+        "server_tokens on sends the nginx version in headers and on error pages",
+        "Set server_tokens off;";
 }

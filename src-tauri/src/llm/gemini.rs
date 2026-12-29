@@ -25,7 +25,7 @@ pub async fn complete(target: &Target, key: &str, request: Request<'_>) -> Resul
     // Thought parts are not the answer.
     let text: String = candidate["content"]["parts"].as_array().into_iter().flatten()
         .filter(|p| p["thought"] != true).filter_map(|p| p["text"].as_str()).collect();
-    if text.is_empty() { return Err(AppError::Upstream("Gemini ไม่ได้ส่งข้อความกลับมา".into())); }
+    if text.is_empty() { return Err(AppError::Upstream(tr!("Gemini returned no text"))); }
     let usage = &reply["usageMetadata"];
     Ok(Reply { text, input_tokens: tokens(&usage["promptTokenCount"]), output_tokens: tokens(&usage["candidatesTokenCount"]) + tokens(&usage["thoughtsTokenCount"]) })
 }

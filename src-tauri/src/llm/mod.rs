@@ -76,11 +76,11 @@ pub fn parse_base(url: &str) -> Result<Url> {
     Url::parse(url.trim())
         .ok()
         .filter(|u| matches!(u.scheme(), "http" | "https") && u.host().is_some())
-        .ok_or_else(|| AppError::Invalid(format!("URL ใช้ไม่ได้: {url}")))
+        .ok_or_else(|| AppError::Invalid(tr!("This URL cannot be used: {url}", url)))
 }
 
 fn required(key: Option<&str>) -> Result<&str> {
-    key.ok_or_else(|| AppError::MissingSecret("ยังไม่ได้ตั้ง API key ของ provider นี้ในหน้าตั้งค่า".into()))
+    key.ok_or_else(|| AppError::MissingSecret(tr!("No API key is set for this provider. Add it in Settings")))
 }
 
 fn client(base: &Url) -> Result<reqwest::Client> {
@@ -94,36 +94,36 @@ fn client(base: &Url) -> Result<reqwest::Client> {
         // A redirect could carry the payload to a host the user never approved.
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|e| AppError::Network(e.to_string()))
+        .map_err(|e| AppError::Network(e.to_string().into()))
 }
 
 async fn send_json(request: reqwest::RequestBuilder) -> Result<Value> {
     let response = request.send().await.map_err(|e| {
-        AppError::Network(if e.is_timeout() { "โมเดลตอบช้าเกินกำหนดเวลา".into() } else { format!("ต่อ LLM provider ไม่ได้: {}", e.without_url()) })
+        AppError::Network(if e.is_timeout() { tr!("The model did not answer in time") } else { tr!("Could not reach the LLM provider: {error}", error = e.without_url()) })
     })?;
     let status = response.status();
-    let body = response.text().await.map_err(|e| AppError::Network(e.without_url().to_string()))?;
+    let body = response.text().await.map_err(|e| AppError::Network(e.without_url().to_string().into()))?;
     if !status.is_success() {
         let detail: Value = serde_json::from_str(&body).unwrap_or_default();
-        let message = detail["error"]["message"].as_str().or(detail["error"].as_str()).unwrap_or("ไม่มีรายละเอียด");
+        let message = detail["error"]["message"].as_str().or(detail["error"].as_str()).unwrap_or("no details");
         return Err(status_error(status.as_u16(), message));
     }
-    serde_json::from_str(&body).map_err(|e| AppError::Upstream(format!("คำตอบจาก LLM provider ไม่ใช่ JSON: {e}")))
+    serde_json::from_str(&body).map_err(|e| AppError::Upstream(tr!("The LLM provider did not answer with JSON: {error}", error = e)))
 }
 
 fn status_error(status: u16, message: &str) -> AppError {
     let short: String = message.chars().take(300).collect();
     match status {
-        401 | 403 => AppError::Unauthorized(format!("LLM provider ปฏิเสธ API key ({status}): {short}")),
-        429 => AppError::Upstream(format!("LLM provider จำกัดจำนวนคำขอ (429) ลองใหม่ภายหลัง: {short}")),
-        _ => AppError::Upstream(format!("LLM provider ตอบ {status}: {short}")),
+        401 | 403 => AppError::Unauthorized(tr!("The LLM provider rejected the API key ({status}): {detail}", status, detail = short)),
+        429 => AppError::Upstream(tr!("The LLM provider is limiting requests (429). Try again later: {detail}", detail = short)),
+        _ => AppError::Upstream(tr!("The LLM provider answered {status}: {detail}", status, detail = short)),
     }
 }
 
 fn truncated() -> AppError {
-    AppError::Upstream("คำตอบยาวเกินเพดาน token จึงถูกตัด ลองเลือกข้อมูลให้น้อยลงหรือใช้โมเดลอื่น".into())
+    AppError::Upstream(tr!("The answer was cut off at the token limit. Choose less data or another model"))
 }
-fn refused(reason: &str) -> AppError { AppError::Upstream(format!("โมเดลปฏิเสธคำขอนี้: {reason}")) }
+fn refused(reason: &str) -> AppError { AppError::Upstream(tr!("The model declined this request: {reason}", reason)) }
 fn tokens(v: &Value) -> u32 { v.as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0) }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@ import { type ActionState, useAction } from "../hooks/useAction";
 import { useApp } from "../hooks/useApp";
 import type { Resource } from "../hooks/useResource";
 import { nextStep } from "../lib/errors";
+import { t } from "../lib/i18n";
 import type { AppError } from "../types/generated/AppError";
 
 type Variant = "primary" | "danger" | "quiet";
@@ -125,26 +126,26 @@ export function ErrorNotice({ error, onRetry }: { error: AppError; onRetry?: () 
   return (
     <Notice
       tone="danger"
-      title={step.title}
+      title={t(step.title)}
       action={
         (onRetry || link) && (
           <>
             {link && (
               <Button small onClick={() => go(link.route)}>
-                {link.label}
+                {t(link.label)}
               </Button>
             )}
             {onRetry && (
               <Button small onClick={onRetry}>
-                ลองอีกครั้ง
+                {t("Try again")}
               </Button>
             )}
           </>
         )
       }
     >
-      <p>{step.hint}</p>
-      {error.message && <p className="mono mt-1 wrap-anywhere text-ink-2">{error.message}</p>}
+      <p>{t(step.hint)}</p>
+      {error.message.text && <p className="mono mt-1 wrap-anywhere text-ink-2">{t(error.message)}</p>}
     </Notice>
   );
 }
@@ -205,7 +206,7 @@ export function ConfirmButton({ label, question, confirm, onConfirm, small = tru
     <span role="group" aria-label={question} className="inline-flex flex-wrap items-center gap-2">
       {state.status === "error" ? (
         <span role="alert" className="text-xs text-critical">
-          ไม่สำเร็จ {state.error.message}
+          {t("Failed: {message}", { message: state.error.message })}
         </span>
       ) : (
         <span className="text-xs">{question}</span>
@@ -214,13 +215,13 @@ export function ConfirmButton({ label, question, confirm, onConfirm, small = tru
         {confirm}
       </Button>
       <Button small={small} autoFocus onClick={() => setAsking(false)}>
-        ไม่ใช่
+        {t("No")}
       </Button>
     </span>
   );
 }
 
-export function CopyButton({ text, label = "คัดลอก" }: { text: string; label?: string }) {
+export function CopyButton({ text, label = t("Copy") }: { text: string; label?: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   const copy = async () => {
     try {
@@ -233,7 +234,7 @@ export function CopyButton({ text, label = "คัดลอก" }: { text: strin
   };
   return (
     <Button small onClick={copy} className="no-print">
-      <span aria-live="polite">{{ idle: label, copied: "คัดลอกแล้ว", failed: "คัดลอกไม่ได้" }[state]}</span>
+      <span aria-live="polite">{{ idle: label, copied: t("Copied"), failed: t("Could not copy") }[state]}</span>
     </Button>
   );
 }

@@ -2,6 +2,7 @@
 
 use chrono::{DateTime, Utc};
 
+use crate::i18n::Message;
 use crate::types::MetricSeries;
 
 /// A broad query can match thousands of hosts.
@@ -28,9 +29,9 @@ pub fn summarize(name: String, unit: Option<String>, mut points: Vec<(DateTime<U
 }
 
 /// Keeps the first `MAX_SERIES` and says how many were left out.
-pub fn limit(metrics: &mut Vec<MetricSeries>, warnings: &mut Vec<String>) {
+pub fn limit(metrics: &mut Vec<MetricSeries>, warnings: &mut Vec<Message>) {
     if metrics.len() > MAX_SERIES {
-        warnings.push(format!("มี metric {} ชุด เก็บไว้ {MAX_SERIES} ชุดแรก ทำ query ให้แคบลง", metrics.len()));
+        warnings.push(tr!("{count} metrics matched. The first {kept} were kept. Use a narrower query", count = metrics.len(), kept = MAX_SERIES));
         metrics.truncate(MAX_SERIES);
     }
 }

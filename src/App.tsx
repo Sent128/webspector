@@ -4,6 +4,7 @@ import { Button, Loading } from "./components/ui";
 import { AppProvider, useApp } from "./hooks/useApp";
 import { useResource } from "./hooks/useResource";
 import { nextStep } from "./lib/errors";
+import { t } from "./lib/i18n";
 import { ipc } from "./lib/ipc";
 import { type Page, PAGES } from "./lib/nav";
 import { Dashboard } from "./pages/Dashboard";
@@ -29,7 +30,7 @@ export function App() {
   if (resource.status === "loading") {
     return (
       <main className="p-8">
-        <Loading label="กำลังเปิด Webspector" />
+        <Loading label={t("Opening Webspector")} />
       </main>
     );
   }
@@ -37,13 +38,13 @@ export function App() {
     return (
       <main className="grid h-full place-items-center p-8">
         <div role="alert" className="max-w-lg space-y-2">
-          <h1 className="text-xl">เปิดแอปไม่สำเร็จ</h1>
+          <h1 className="text-xl">{t("Webspector could not start")}</h1>
           <p>
-            {nextStep[resource.error.kind].title} {nextStep[resource.error.kind].hint}
+            {t(nextStep[resource.error.kind].title)} {t(nextStep[resource.error.kind].hint)}
           </p>
-          <p className="mono wrap-anywhere text-ink-2">{resource.error.message}</p>
+          <p className="mono wrap-anywhere text-ink-2">{t(resource.error.message)}</p>
           <Button variant="primary" onClick={reload}>
-            ลองอีกครั้ง
+            {t("Try again")}
           </Button>
         </div>
       </main>

@@ -4,6 +4,7 @@ import { Report } from "../components/Report";
 import { useApp } from "../hooks/useApp";
 import { useResource } from "../hooks/useResource";
 import { formatDateTime } from "../lib/format";
+import { t } from "../lib/i18n";
 import { ipc } from "../lib/ipc";
 import { historyKindLabel } from "../lib/labels";
 import type { HistoryItem } from "../types/generated/HistoryItem";
@@ -14,8 +15,8 @@ export function Reports() {
   if (open.reportId) return <OpenReport key={open.reportId} id={open.reportId} />;
   return (
     <>
-      <PageHeader title="รายงาน" lead="ผลวินิจฉัย ผลสแกน และ logs ที่เคยทำ เก็บไว้ในเครื่องนี้เท่านั้น" />
-      <Loaded from={history} onRetry={reloadHistory} loading="กำลังโหลดประวัติ">
+      <PageHeader title={t("Reports")} lead={t("Past diagnoses, scans and logs. They are kept on this computer only")} />
+      <Loaded from={history} onRetry={reloadHistory} loading={t("Loading history")}>
         {(items) => <HistoryTable items={items} />}
       </Loaded>
     </>
@@ -28,9 +29,9 @@ function OpenReport({ id }: { id: string }) {
   return (
     <>
       <Button variant="quiet" small className="no-print -ml-2 mb-2" onClick={() => go({ page: "reports", id: null })}>
-        ‹ รายงานทั้งหมด
+        {t("‹ All reports")}
       </Button>
-      <Loaded from={resource} onRetry={reload} loading="กำลังโหลดรายงาน">
+      <Loaded from={resource} onRetry={reload} loading={t("Loading the report")}>
         {(diagnosis) => <Report diagnosis={diagnosis} />}
       </Loaded>
     </>
@@ -44,8 +45,8 @@ function HistoryTable({ items }: { items: HistoryItem[] }) {
   const [kind, setKind] = useState<HistoryKind | "all">("all");
   if (items.length === 0) {
     return (
-      <Empty title="ยังไม่มีรายงาน" action={<Button onClick={() => go({ page: "scan" })}>สแกนเว็บ</Button>}>
-        เมื่อสแกนเว็บ นำ log เข้า หรือวินิจฉัยเสร็จ ผลจะมาอยู่ที่นี่
+      <Empty title={t("No reports yet")} action={<Button onClick={() => go({ page: "scan" })}>{t("Scan a website")}</Button>}>
+        {t("Results appear here once you scan a site, import logs or finish a diagnosis")}
       </Empty>
     );
   }
@@ -58,31 +59,31 @@ function HistoryTable({ items }: { items: HistoryItem[] }) {
   return (
     <>
       <Choice
-        label="กรองตามประเภท"
+        label={t("Filter by type")}
         value={kind}
         onChange={setKind}
-        options={[{ value: "all", label: `ทั้งหมด (${items.length})` }, ...KINDS.map((k) => ({ value: k, label: `${historyKindLabel[k]} (${items.filter((i) => i.kind === k).length})` }))]}
+        options={[{ value: "all", label: t("All ({count})", { count: items.length }) }, ...KINDS.map((k) => ({ value: k, label: `${t(historyKindLabel[k])} (${items.filter((i) => i.kind === k).length})` }))]}
       />
       {shown.length === 0 ? (
         <div className="pt-5">
-          <Empty title="ไม่มีรายการประเภทนี้" />
+          <Empty title={t("Nothing of this type")} />
         </div>
       ) : (
         <table className="tbl">
           <thead>
             <tr>
-              <th className="w-24 pt-3">ประเภท</th>
-              <th>ชื่อ</th>
-              <th className="w-40">เวลา</th>
+              <th className="w-24 pt-3">{t("Type")}</th>
+              <th>{t("Name")}</th>
+              <th className="w-40">{t("Time")}</th>
               <th className="w-44">
-                <span className="sr-only">ลบ</span>
+                <span className="sr-only">{t("Delete")}</span>
               </th>
             </tr>
           </thead>
           <tbody>
             {shown.map((item) => (
               <tr key={item.id}>
-                <td className="text-ink-2">{historyKindLabel[item.kind]}</td>
+                <td className="text-ink-2">{t(historyKindLabel[item.kind])}</td>
                 <td className="wrap-anywhere">
                   <button type="button" className="link font-medium" onClick={() => openItem(item)}>
                     {item.label}
@@ -90,7 +91,7 @@ function HistoryTable({ items }: { items: HistoryItem[] }) {
                 </td>
                 <td className="whitespace-nowrap text-ink-2 tabular-nums">{formatDateTime(item.createdAt)}</td>
                 <td className="!py-1 text-right">
-                  <ConfirmButton label="ลบ" question="ลบถาวร?" confirm="ลบ" onConfirm={() => deleteHistory(item.id)} />
+                  <ConfirmButton label={t("Delete")} question={t("Delete for good?")} confirm={t("Delete")} onConfirm={() => deleteHistory(item.id)} />
                 </td>
               </tr>
             ))}

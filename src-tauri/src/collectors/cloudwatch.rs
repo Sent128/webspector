@@ -9,6 +9,7 @@ use url::Url;
 
 use crate::collectors::{logs, metrics};
 use crate::error::{AppError, Result};
+use crate::i18n::Message;
 use crate::net::{Net, ReadRequest, Reply, api_url};
 use crate::types::{MetricSeries, RawLogs};
 
@@ -22,7 +23,7 @@ struct Operation { service: &'static str, content_type: &'static str, target: &'
 
 const LOGS: Operation = Operation {
     service: "logs", content_type: "application/x-amz-json-1.1", target: "Logs_20140328.FilterLogEvents",
-    permission: "logs:FilterLogEvents กับ log group ที่เลือก", missing: "log group",
+    permission: "logs:FilterLogEvents", missing: "log group",
 };
 const METRICS: Operation = Operation {
     service: "monitoring", content_type: "application/x-amz-json-1.0", target: "GraniteServiceVersion20100801.GetMetricData",
@@ -31,7 +32,7 @@ const METRICS: Operation = Operation {
 
 pub async fn fetch(net: &Net, region: &str, log_group: &str, filter: Option<&str>, metric_query: Option<&str>, aws: &AwsCredentials, hours: u32) -> Result<RawLogs> {
     if region.is_empty() || !region.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
-        return Err(AppError::Invalid("AWS region ไม่ถูกต้อง ตัวอย่างที่ใช้ได้: ap-southeast-1".into()));
+        return Err(AppError::Invalid(tr!("The AWS region is not valid. A valid example is ap-southeast-1")));
     }
     let partition = if region.starts_with("cn-") { ".cn" } else { "" };
     let endpoint = |service: &str| api_url(&format!("https://{service}.{region}.amazonaws.com{partition}"), &[""]);
@@ -41,14 +42,14 @@ pub async fn fetch(net: &Net, region: &str, log_group: &str, filter: Option<&str
     if let Some(expression) = metric_query.filter(|q| !q.trim().is_empty()) {
         match metric_data(net, &endpoint(METRICS.service)?, region, expression, aws, hours).await {
             Ok((found, warnings)) => { logs.metrics = found; logs.warnings.extend(warnings); }
-            Err(error) => logs.warnings.push(format!("ดึง metric จาก CloudWatch ไม่ได้: {error}")),
+            Err(error) => logs.warnings.push(tr!("Could not fetch metrics from CloudWatch: {error}", error)),
         }
         metrics::limit(&mut logs.metrics, &mut logs.warnings);
     }
     Ok(logs)
 }
 
-async fn metric_data(net: &Net, endpoint: &Url, region: &str, expression: &str, aws: &AwsCredentials, hours: u32) -> Result<(Vec<MetricSeries>, Vec<String>)> {
+async fn metric_data(net: &Net, endpoint: &Url, region: &str, expression: &str, aws: &AwsCredentials, hours: u32) -> Result<(Vec<MetricSeries>, Vec<Message>)> {
     let end = Utc::now().timestamp();
     // About 60 points, in whole minutes as the API requires.
     let period = i64::from(hours) * 60;
@@ -64,14 +65,14 @@ async fn metric_data(net: &Net, endpoint: &Url, region: &str, expression: &str, 
             .filter_map(|(at, value)| Some((DateTime::from_timestamp(at.as_f64()? as i64, 0)?, value.as_f64()?))).collect();
         metrics::summarize(series["Label"].as_str().unwrap_or(expression).into(), None, points)
     }).collect();
-    let mut warnings: Vec<String> = list(&reply["Messages"]).iter().filter_map(|m| Some(format!("CloudWatch: {}", m["Value"].as_str()?))).collect();
-    if reply["NextToken"].is_string() { warnings.push("CloudWatch มีข้อมูล metric มากกว่านี้ ดึงมาเฉพาะหน้าแรก".into()); }
+    let mut warnings: Vec<Message> = list(&reply["Messages"]).iter().filter_map(|m| Some(format!("CloudWatch: {}", m["Value"].as_str()?).into())).collect();
+    if reply["NextToken"].is_string() { warnings.push(tr!("CloudWatch has more metric data. Only the first page was fetched")); }
     Ok((found, warnings))
 }
 
 struct Collected {
     text: String,
-    warnings: Vec<String>,
+    warnings: Vec<Message>,
 }
 
 async fn collect(
@@ -96,7 +97,7 @@ async fn collect(
     for page in 1..=MAX_PAGES {
         let mut reply = match request(net, endpoint, region, &LOGS, aws, body.to_string().into_bytes()).await {
             Err(error) if page > 1 => {
-                warnings.push(format!("ดึง log จาก CloudWatch ได้แค่ {} หน้า: {error}", page - 1));
+                warnings.push(tr!("Only {pages} pages of logs were fetched from CloudWatch: {error}", pages = page - 1, error));
                 break;
             }
             reply => reply?,
@@ -106,7 +107,7 @@ async fn collect(
         }
         let Some(next) = reply["nextToken"].as_str() else { break };
         if page == MAX_PAGES {
-            warnings.push(format!("CloudWatch มี log มากกว่านี้ ดึงมาเฉพาะ {MAX_PAGES} หน้าแรก ลดช่วงเวลาหรือเพิ่ม filter pattern"));
+            warnings.push(tr!("CloudWatch has more logs. Only the first {pages} pages were fetched. Shorten the period or add a filter pattern", pages = MAX_PAGES));
         }
         body["nextToken"] = next.into();
     }
@@ -135,7 +136,7 @@ async fn request(net: &Net, endpoint: &Url, region: &str, operation: &Operation,
     let unsigned = [("authorization", authorization.as_str())];
     for (name, value) in signed.into_iter().filter(|(name, _)| *name != "host").chain(unsigned) {
         let mut value = HeaderValue::from_str(value)
-            .map_err(|_| AppError::Invalid("AWS credentials มีอักขระที่ส่งใน HTTP header ไม่ได้".into()))?;
+            .map_err(|_| AppError::Invalid(tr!("The AWS credentials contain characters that an HTTP header cannot carry")))?;
         value.set_sensitive(matches!(name, "authorization" | "x-amz-security-token"));
         headers.insert(name, value);
     }
@@ -151,12 +152,12 @@ fn judge(reply: Reply, operation: &Operation) -> Result<Reply> {
     let body = reply.json(SERVICE)?;
     let kind = body["__type"].as_str().unwrap_or_default().rsplit('#').next().unwrap_or_default();
     Err(match kind {
-        "AccessDeniedException" | "AccessDenied" => AppError::Unauthorized(format!("AWS key นี้ไม่มีสิทธิ์ {}", operation.permission)),
+        "AccessDeniedException" | "AccessDenied" => AppError::Unauthorized(tr!("This AWS key lacks the permission {permission}", permission = operation.permission)),
         "UnrecognizedClientException" | "InvalidSignatureException" | "ExpiredTokenException" | "MissingAuthenticationTokenException" => {
-            AppError::Unauthorized("AWS ไม่ยอมรับ access key, secret key หรือ session token นี้ ตรวจว่ายังไม่หมดอายุ".into())
+            AppError::Unauthorized(tr!("AWS did not accept this access key, secret key or session token. Check that it has not expired"))
         }
-        "ResourceNotFoundException" => AppError::NotFound(format!("ไม่พบ {} นี้ใน region ที่เลือก", operation.missing)),
-        "ThrottlingException" | "LimitExceededException" => AppError::Upstream("CloudWatch จำกัดจำนวน request ลองใหม่ภายหลัง".into()),
+        "ResourceNotFoundException" => AppError::NotFound(tr!("The {resource} was not found in the chosen region", resource = operation.missing)),
+        "ThrottlingException" | "LimitExceededException" => AppError::Upstream(tr!("CloudWatch is limiting requests. Try again later")),
         _ => return reply.success(SERVICE),
     })
 }
@@ -191,7 +192,7 @@ mod tests {
         let (found, warnings) = metric_data(&fast_net(), &endpoint, "ap-southeast-1", sql, &aws(None), 24).await.unwrap();
         let [m] = found.as_slice() else { panic!("{found:?}") };
         assert_eq!((m.name.as_str(), m.samples, m.avg, m.last, m.last_at.timestamp()), ("i-0abc", 2, 66.0, 91.5, 1767000120));
-        assert_eq!(warnings, ["CloudWatch: partial"]);
+        assert_eq!(warnings, ["CloudWatch: partial".into()]);
         let request = &server.received_requests().await.unwrap()[0];
         assert_eq!(request.headers["x-amz-target"], "GraniteServiceVersion20100801.GetMetricData");
         assert!(request.headers["authorization"].to_str().unwrap().contains("/ap-southeast-1/monitoring/aws4_request"));

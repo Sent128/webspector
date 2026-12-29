@@ -21,7 +21,7 @@ impl Keychain {
 }
 
 fn keychain_error(e: keyring::Error) -> AppError {
-    AppError::Storage(format!("ใช้ OS Keychain ไม่ได้: {e}"))
+    AppError::Storage(tr!("The OS keychain cannot be used: {error}", error = e))
 }
 
 impl SecretStore for Keychain {

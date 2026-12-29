@@ -24,9 +24,9 @@ const MAX_FRAMES: usize = 100;
 
 pub fn parse(file_name: &str, text: &str) -> Result<RawLogs> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    if text.trim().is_empty() { return Err(AppError::Invalid(format!("{file_name}: ไฟล์ว่าง ไม่มี log ให้อ่าน"))); }
+    if text.trim().is_empty() { return Err(AppError::Invalid(tr!("{file}: the file is empty", file = file_name))); }
     if text.contains('\0') {
-        return Err(AppError::Invalid(format!("{file_name}: เป็นไฟล์ binary หรือ UTF-16 รองรับเฉพาะข้อความ UTF-8")));
+        return Err(AppError::Invalid(tr!("{file}: this is a binary or UTF-16 file. Only UTF-8 text is supported", file = file_name)));
     }
 
     let mut out = Collected::default();
@@ -41,18 +41,16 @@ pub fn parse(file_name: &str, text: &str) -> Result<RawLogs> {
 
     if !out.recognized {
         return Err(AppError::Invalid(match (json_error, out.malformed) {
-            (Some(e), _) => format!("{file_name}: JSON ไม่ถูกต้อง: {e}"),
-            (None, Some((_, line))) => format!("{file_name}: อ่าน JSON ไม่ได้ เริ่มจากบรรทัด {line}"),
-            _ => format!(
-                "{file_name}: ไม่พบรูปแบบ log ที่รู้จัก (รองรับ JSON, OTLP, access log ของ nginx/apache, slow query log ของ MySQL/PostgreSQL และข้อความที่มี timestamp หรือระดับ เช่น ERROR)"
-            ),
+            (Some(e), _) => tr!("{file}: invalid JSON: {error}", file = file_name, error = e),
+            (None, Some((_, line))) => tr!("{file}: JSON could not be read from line {line}", file = file_name, line),
+            _ => tr!("{file}: no known log format found (JSON, OTLP, nginx/apache access logs, MySQL/PostgreSQL slow query logs, and text with timestamps or levels such as ERROR are supported)", file = file_name),
         }));
     }
     if let Some(e) = json_error {
-        out.logs.warnings.push(format!("{file_name}: JSON ขาดตอน อ่านได้ {} รายการก่อนถึงจุดที่ผิด: {e}", out.logs.total));
+        out.logs.warnings.push(tr!("{file}: the JSON is incomplete. {count} entries were read before the error: {error}", file = file_name, count = out.logs.total, error = e));
     }
     if let Some((count, line)) = out.malformed {
-        out.logs.warnings.push(format!("{file_name}: ข้าม {count} บรรทัดที่เป็น JSON ไม่สมบูรณ์ เริ่มจากบรรทัด {line}"));
+        out.logs.warnings.push(tr!("{file}: skipped {count} lines of incomplete JSON, starting at line {line}", file = file_name, count, line));
     }
     Ok(out.logs)
 }

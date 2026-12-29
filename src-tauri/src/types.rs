@@ -6,6 +6,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::i18n::Message;
+
 macro_rules! wire {
     ($($item:item)*) => { $(
         #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -45,7 +47,7 @@ wire_enum! {
     pub enum ProviderKind { Ollama, OpenAiCompatible, Anthropic, OpenAi, Gemini }
     pub enum AgentKind { Architecture, BugTriage, Security }
     pub enum Confidence { High, Medium, Low }
-    pub enum Language { Thai, English }
+    pub enum Language { English, Thai }
     pub enum TokenVerdict { ReadOnly, HasWrite, Unknown, Invalid }
     pub enum ExportFormat { Markdown, Json, Patch }
     pub enum HistoryKind { WebScan, Logs, Diagnosis }
@@ -66,10 +68,10 @@ wire! {
         pub rule: String,
         pub severity: Severity,
         pub category: FindingCategory,
-        pub title: String,
-        pub detail: String,
+        pub title: Message,
+        pub detail: Message,
         pub evidence: Option<String>,
-        pub remediation: Option<String>,
+        pub remediation: Option<Message>,
         /// File path or URL the finding is about.
         pub location: Option<String>,
     }
@@ -103,7 +105,7 @@ wire! {
         pub supports_tls12: bool,
         pub supports_tls13: bool,
         pub trusted: bool,
-        pub trust_error: Option<String>,
+        pub trust_error: Option<Message>,
         pub certificate: Option<CertificateInfo>,
         pub connect_ms: f64,
         pub handshake_ms: f64,
@@ -204,7 +206,7 @@ wire! {
         pub dependencies: Vec<ServiceDependency>,
         pub metrics: Vec<MetricSeries>,
         pub redactions: Vec<RedactionCount>,
-        pub warnings: Vec<String>,
+        pub warnings: Vec<Message>,
     }
 }
 
@@ -217,7 +219,7 @@ pub struct RawLogs {
     pub events: Vec<LogEvent>,
     pub dependencies: Vec<ServiceDependency>,
     pub metrics: Vec<MetricSeries>,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Message>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -281,7 +283,7 @@ wire! {
         /// Exact versions only, from lockfiles and pinned requirements.
         pub dependencies: Vec<Dependency>,
         /// Files that could not be parsed, and why.
-        pub warnings: Vec<String>,
+        pub warnings: Vec<Message>,
     }
 }
 
@@ -304,7 +306,7 @@ wire! {
         pub redactions: Vec<RedactionCount>,
         pub estimated_tokens: u32,
         /// What was left out to fit the token budget.
-        pub omissions: Vec<String>,
+        pub omissions: Vec<Message>,
     }
 }
 
@@ -463,7 +465,7 @@ wire! {
         pub scopes: Vec<String>,
         /// The scopes that go beyond reading.
         pub excessive: Vec<String>,
-        pub note: String,
+        pub note: Message,
     }
     pub struct HistoryItem {
         pub id: String,
@@ -496,7 +498,7 @@ impl Default for Settings {
             ollama_url: "http://127.0.0.1:11434".into(),
             open_ai_compatible_url: "http://127.0.0.1:1234/v1".into(),
             offline: false,
-            language: Language::Thai,
+            language: Language::English,
             custom_rules: Vec::new(),
             max_payload_tokens: 24_000,
             connectors: Vec::new(),

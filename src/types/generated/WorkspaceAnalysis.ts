@@ -2,6 +2,7 @@
 import type { ArchGraph } from "./ArchGraph";
 import type { Dependency } from "./Dependency";
 import type { Finding } from "./Finding";
+import type { Message } from "./Message";
 
 export type WorkspaceAnalysis = { graph: ArchGraph, findings: Array<Finding>, 
 /**
@@ -11,4 +12,4 @@ dependencies: Array<Dependency>,
 /**
  * Files that could not be parsed, and why.
  */
-warnings: Array<string>, };
+warnings: Array<Message>, };

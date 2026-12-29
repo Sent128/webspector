@@ -6,11 +6,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { build, createServer, preview } from "vite";
+import thai from "../locales/th.json" with { type: "json" };
 import { fixtures } from "./fixtures.ts";
 
 const CHROME = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const out = path.resolve(process.argv[2] ?? path.join(tmpdir(), "webspector-shots"));
+const LANGUAGE = { light: "english", dark: "thai" };
 const WIDE = { width: 1280, height: 820 };
 const NARROW = { width: 960, height: 640 };
 const SECRET = "ghp_fixtureValueThatMustNotStay";
@@ -19,8 +21,9 @@ const problems = [];
 const problem = (where, what) => problems.push(`${where}: ${what}`);
 
 /** Runs inside the page, before any app code. */
-function installFakeIpc(fx, empty) {
+function installFakeIpc(fx, language, empty) {
   const db = structuredClone(fx);
+  db.settings.language = language;
   if (empty) {
     Object.assign(db, { workspaces: [], history: [], secrets: [] });
     Object.assign(db.settings, { provider: "ollama", connectors: [], customRules: [] });
@@ -28,7 +31,7 @@ function installFakeIpc(fx, empty) {
   }
   const fake = { calls: [], fail: {}, delay: {}, dialog: null, finishRun: null };
   window.__fake = fake;
-  const find = (list, id) => list.find((x) => x.id === id) ?? Promise.reject({ kind: "notFound", message: `ไม่มี ${id}` });
+  const find = (list, id) => list.find((x) => x.id === id) ?? Promise.reject({ kind: "notFound", message: { text: `no ${id}`, params: {} } });
   const remember = (item) => {
     if (!db.history.some((h) => h.id === item.id)) db.history.unshift(item);
   };
@@ -71,7 +74,7 @@ function installFakeIpc(fx, empty) {
     run_diagnosis: () =>
       new Promise((resolve, reject) => {
         fake.finishRun = () => resolve(db.diagnoses[0]);
-        fake.abortRun = () => reject({ kind: "upstream", message: "cancelled" });
+        fake.abortRun = () => reject({ kind: "upstream", message: { text: "cancelled", params: {} } });
       }),
     cancel_diagnosis: () => fake.abortRun(),
     list_history: () => db.history,
@@ -141,7 +144,9 @@ function audit(checkColor) {
   }
 }
 
+/** `theme` names the screenshots too, so each language uses its own. */
 async function openApp(browser, url, theme, empty) {
+  const language = LANGUAGE[theme];
   const page = await browser.newPage();
   await page.setViewport(WIDE);
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: theme }, { name: "prefers-reduced-motion", value: "reduce" }]);
@@ -151,7 +156,7 @@ async function openApp(browser, url, theme, empty) {
   page.on("pageerror", (e) => problem(`${theme} ${at}`, `page error: ${e.message}`));
   page.on("request", (r) => !r.url().startsWith(url) && !r.url().startsWith("data:") && problem(`${theme} ${at}`, `requested ${r.url()}`));
   // The bundler wraps nothing here, so the function's own source is what runs.
-  await page.evaluateOnNewDocument(installFakeIpc, fixtures, empty);
+  await page.evaluateOnNewDocument(installFakeIpc, fixtures, language, empty);
   await page.goto(url, { waitUntil: "load" });
 
   /** Waits for the fake IPC to answer and for colour transitions to end, which would fail the contrast check halfway. */
@@ -179,6 +184,8 @@ async function openApp(browser, url, theme, empty) {
   };
   const app = {
     page,
+    /** The text on screen for the English text in the code. */
+    say: (text, params = {}) => (language === "thai" ? (thai[text] ?? problem(`${theme} ${at}`, `no Thai text for "${text}"`) ?? text) : text).replace(/\{(\w+)\}/g, (_, name) => params[name]),
     settle,
     see: (text) => visible("body *", text, false),
     async click(text, selector = "button, summary, label", exact = false) {
@@ -210,14 +217,12 @@ async function openApp(browser, url, theme, empty) {
         await main.evaluate((el) => el.scrollTo(0, 0));
       };
       await capture(theme);
-      if (theme === "light") {
-        await page.setViewport(NARROW);
-        await settle();
-        for (const fault of await page.evaluate(audit, false)) problem(`960px ${name}`, fault);
-        await capture("960");
-        await page.setViewport(WIDE);
-        await settle();
-      }
+      await page.setViewport(NARROW);
+      await settle();
+      for (const fault of await page.evaluate(audit, false)) problem(`${theme} 960px ${name}`, fault);
+      await capture(`${theme}-960`);
+      await page.setViewport(WIDE);
+      await settle();
     },
   };
   return app;
@@ -229,115 +234,115 @@ function expect(condition, message) {
 
 async function walkFirstRun(browser, url, theme) {
   const app = await openApp(browser, url, theme, true);
-  await app.see("เริ่มจากข้อมูลที่มีอยู่");
+  await app.see(app.say("Start with what you have"));
   await app.shot("01-first-run");
-  await app.go("สแกนเว็บ");
+  await app.go(app.say("Web scan"));
   await app.shot("02-scan-empty");
   await app.go("Logs");
   await app.shot("03-logs-empty");
   await app.go("Workspace");
   await app.shot("04-workspace-empty");
-  await app.go("วินิจฉัย");
+  await app.go(app.say("Diagnose"));
   await app.shot("05-diagnose-empty");
-  await app.go("รายงาน");
+  await app.go(app.say("Reports"));
   await app.shot("06-reports-empty");
 
-  await app.go("สแกนเว็บ");
+  await app.go(app.say("Web scan"));
   await app.fake(() => {
-    window.__fake.fail.scan_web = { kind: "offlineBlocked", message: "โหมดออฟไลน์เปิดอยู่ จึงไม่ติดต่อ www.siamcart.example" };
+    window.__fake.fail.scan_web = { kind: "offlineBlocked", message: { text: "Offline mode is on", params: {} } };
   });
   await app.type("URL", "www.siamcart.example");
-  await app.click("สแกน", "main button", true);
-  await app.see("โหมดออฟไลน์บล็อกการเชื่อมต่อนี้");
+  await app.click(app.say("Scan"), "main button", true);
+  await app.see(app.say("Offline mode blocked this connection"));
   await app.shot("07-scan-offline-error");
   const [scan] = await app.calls("scan_web");
   expect(scan.args.url === "https://www.siamcart.example", "a bare host is scanned over https");
-  await app.click("ไปที่ตั้งค่าโหมดออฟไลน์");
-  await app.see("บล็อกทุกการเชื่อมต่อที่ออกนอกเครือข่ายภายใน");
+  await app.click(app.say("Go to offline mode settings"));
+  await app.see(app.say("Block every connection that leaves the internal network"));
   await app.page.close();
 }
 
 async function walkFull(browser, url, theme) {
   const app = await openApp(browser, url, theme, false);
-  await app.see("Cookie siamcart_session");
+  await app.see(app.say("Cookie without HttpOnly"));
   await app.shot("10-dashboard", 2);
 
-  await app.go("สแกนเว็บ");
+  await app.go(app.say("Web scan"));
   await app.type("URL", "https://www.siamcart.example");
   await app.fake(() => (window.__fake.delay.scan_web = 1500));
-  await app.click("สแกน", "main button", true);
+  await app.click(app.say("Scan"), "main button", true);
   await app.shot("11-scan-running");
-  await app.see("ส่งไป 7 request");
+  await app.see(app.say("Let AI rank the risks"));
   await app.shot("12-scan-result", 3);
   await app.page.select("main select", "scan-2");
-  await app.see("แอปหยุดหลัง TLS handshake");
+  await app.see(app.say("Headers, cookies, CORS and response time were not checked"));
   expect(!(await app.page.evaluate(() => document.querySelector("main").innerText.includes("HTTP 0"))), "a scan without a response shows no HTTP status");
   await app.shot("12-scan-untrusted");
   await app.page.select("main select", "scan-1");
 
   await app.go("Logs");
   await app.fake(() => (window.__fake.dialog = "/Users/somchai/checkout-api-2026-12-29.log"));
-  await app.click("Import ไฟล์");
-  await app.see("รวมเป็น 5 กลุ่ม");
+  await app.click(app.say("Import a file"));
+  await app.see(app.say("Showing {shown} of {total}. Choose the ones to diagnose", { shown: 5, total: 5 }));
   await app.see("CPUUtilization checkout-api");
   await app.shot("13-logs");
   await app.click("TypeError: Cannot read", "main td button");
   await app.shot("14-logs-detail", 2);
-  await app.click("เลือก TypeError", "main input");
-  await app.click("เลือก FATAL", "main input");
+  await app.click(app.say("Select {title}", { title: "TypeError" }), "main input");
+  await app.click(app.say("Select {title}", { title: "FATAL" }), "main input");
   await app.shot("15-logs-selected", 2);
 
-  await app.click("วินิจฉัย 2 กลุ่มนี้");
-  await app.see("ใช้เฉพาะ 2 กลุ่มที่เลือก");
+  await app.click(app.say("Diagnose {count} groups", { count: 2 }));
+  await app.see(app.say("Only the {count} chosen groups are sent", { count: 2 }));
   expect(await app.page.evaluate(() => document.activeElement?.matches("main")), "keyboard focus follows to the next page");
-  await app.type("โน้ตถึง AI", "เริ่มพังหลัง deploy ตอนสิบโมงเช้า");
+  await app.type(app.say("Note to the AI"), "Broke after the 10 am deploy");
   await app.shot("16-diagnose-compose", 2);
-  await app.click("เตรียม payload", "main button", true);
-  await app.see("จะส่งไปที่");
-  await app.click("ถัดไป");
+  await app.click(app.say("Build payload"), "main button", true);
+  await app.see(app.say("It goes to"));
+  await app.click(app.say("Next"), "main button", true);
   await app.shot("17-diagnose-preview", 2);
   const [prepared] = await app.calls("prepare_diagnosis");
   expect(prepared.args.request.fingerprints.length === 2 && prepared.args.request.workspaceId === "ws-1", "the picked groups and workspace reach prepareDiagnosis");
-  await app.click("คำสั่งระบบ");
+  await app.click(app.say("System prompt ({count} characters)", { count: fixtures.preview.system.length }));
   await app.see("You are a production bug triager");
   expect((await app.calls("run_diagnosis")).length === 0, "nothing is sent before the send button");
 
-  await app.click("ส่งขึ้น Cloud");
-  await app.see("กำลังรอคำตอบ");
+  await app.click(app.say("Send to the cloud"));
+  await app.see(app.say("Waiting for the answer"));
   await app.fake(() => new Promise((r) => setTimeout(r, 1100)));
   await app.shot("18-diagnose-running");
-  await app.click("ยกเลิก", "main button", true);
-  await app.see("ยกเลิกแล้ว");
+  await app.click(app.say("Cancel"), "main button", true);
+  await app.see(app.say("Cancelled"));
   await app.shot("19-diagnose-cancelled");
-  await app.click("ส่งขึ้น Cloud");
-  await app.go("ภาพรวม");
+  await app.click(app.say("Send to the cloud"));
+  await app.go(app.say("Overview"));
   await app.fake(() => window.__fake.finishRun());
-  await app.see("เสร็จแล้ว");
-  await app.go("วินิจฉัย");
+  await app.see(app.say("Done"));
+  await app.go(app.say("Diagnose"));
   await app.shot("20-diagnose-done");
   const runs = await app.calls("run_diagnosis");
   expect(runs.length === 2 && runs.every((r) => JSON.stringify(r.args) === '{"payloadId":"payload-1"}'), "a run names the previewed payload and nothing else");
-  await app.click("เปิดรายงาน");
-  await app.see("applyDiscount ไม่รองรับ");
+  await app.click(app.say("Open report"));
+  await app.see("applyDiscount does not handle");
   await app.shot("21-report-bug", 3);
-  await app.click("ดูสิ่งที่ AI เสนอ");
+  await app.click(app.say("Show what AI suggested"));
   await app.fake(() => (window.__fake.dialog = "/Users/somchai/Desktop/report.md"));
   await app.click("Export Markdown");
-  await app.see("บันทึกที่");
+  await app.see(app.say("Saved to {path}", { path: "/Users/somchai/Desktop/report.md" }));
   await app.shot("22-report-exported");
   if (theme === "dark") await app.page.pdf({ path: path.join(out, "print-report-bug.pdf"), format: "A4", printBackground: false });
 
-  await app.click("รายงานทั้งหมด");
-  await app.click("ลบ", "main td button", true);
+  await app.click(app.say("\u2039 All reports"));
+  await app.click(app.say("Delete"), "main td button", true);
   await app.shot("23-reports");
-  await app.click("ไม่ใช่");
-  await app.click("orders-db ไม่มีตัวสำรอง", "main td button");
-  await app.see("Single points of failure");
+  await app.click(app.say("No"), "main button", true);
+  await app.click("A single orders-db", "main td button");
+  await app.see("orders-db has no standby");
   await app.page.waitForSelector(".react-flow__edge");
   await app.shot("24-report-architecture", 2);
   if (theme === "dark") await app.page.pdf({ path: path.join(out, "print-report-architecture.pdf"), format: "A4", printBackground: false });
-  await app.click("รายงานทั้งหมด");
-  await app.click("ความปลอดภัย: CORS", "main td button");
+  await app.click(app.say("\u2039 All reports"));
+  await app.click("Fix CORS first", "main td button");
   await app.shot("25-report-security");
 
   await app.go("Workspace");
@@ -351,32 +356,33 @@ async function walkFull(browser, url, theme) {
   await app.shot("28-workspace-config");
   await app.click("Dependencies");
   expect((await app.calls("check_dependencies")).length === 0, "package names go to OSV.dev only after the button");
-  await app.click("ตรวจช่องโหว่กับ OSV.dev");
+  await app.click(app.say("Check vulnerabilities with OSV.dev"));
   await app.see("CVE-2025-29927");
   await app.shot("29-workspace-dependencies", 2);
-  await app.click("Commit และไฟล์ config");
-  await app.click("ดึงจาก GitHub / GitLab");
+  await app.click(app.say("Commits and config files"));
+  await app.click(app.say("Fetch from GitHub / GitLab"));
   await app.shot("30-workspace-files");
 
-  await app.go("ตั้งค่า");
-  await app.click("โหลดรายชื่อ", "main button", true);
-  await app.type("ขนาด payload สูงสุด (tokens)", "32000");
+  await app.go(app.say("Settings"));
+  await app.click(app.say("Load list"), "main button", true);
+  await app.type(app.say("Largest payload (tokens)"), "32000");
   await app.shot("31-settings-ai");
-  await app.fake(() => (window.__fake.fail.save_settings = { kind: "invalid", message: 'กฎ "รหัสลูกค้า" ใช้ไม่ได้: unclosed group' }));
-  await app.click("บันทึก", "main button", true);
+  await app.fake(() => (window.__fake.fail.save_settings = { kind: "invalid", message: { text: 'Rule "Customer number": unclosed group', params: {} } }));
+  await app.click(app.say("Save"), "main button", true);
   await app.see("unclosed group");
-  await app.click("ความเป็นส่วนตัว");
+  await app.click(app.say("Privacy"));
   await app.page.waitForFunction(() => document.querySelector("[aria-live=polite] pre mark")?.checkVisibility());
   await app.shot("32-settings-privacy-save-error");
   await app.fake(() => (window.__fake.fail = {}));
-  await app.click("บันทึก", "main button", true);
+  await app.click(app.say("Save"), "main button", true);
   expect((await app.calls("save_settings")).at(-1).args.settings.maxPayloadTokens === 32000, "the edited limit is saved");
   await app.click("Connectors", "main button", true);
   await app.shot("33-settings-connectors");
-  await app.click("Keys และ tokens");
+  await app.click(app.say("Keys and tokens"));
   await app.type("GitHub token", SECRET);
   await app.page.keyboard.press("Enter");
-  await app.see("มีสิทธิ์เขียน");
+  await app.click(app.say("Check permissions with {host}", { host: "api.github.com" }));
+  await app.see(app.say("This token can do more than read. {advice}", { advice: "" }).trim());
   await app.shot("34-settings-secrets", 2);
   const kept = await app.page.evaluate((s) => [...document.querySelectorAll("input")].some((i) => i.value.includes(s)) || document.documentElement.outerHTML.includes(s), SECRET);
   expect(!kept, "a saved secret is gone from the page");
@@ -385,11 +391,23 @@ async function walkFull(browser, url, theme) {
 
   // A page that was hidden keeps its state, and the graph still draws when it comes back.
   await app.go("Workspace");
-  await app.click("ผังระบบ");
-  await app.go("ภาพรวม");
+  await app.click(app.say("System diagram"));
+  await app.go(app.say("Overview"));
   await app.go("Workspace");
   await app.page.waitForSelector(".react-flow__edge");
   await app.shot("35-workspace-return");
+
+  // The switch changes what is on screen, saves the choice and keeps the page. Settings has an unsaved edit meanwhile.
+  await app.go(app.say("Settings"));
+  await app.click("AI", "main button", true);
+  await app.type(app.say("Largest payload (tokens)"), "48000");
+  const [now, other] = theme === "light" ? ["Settings", "ไทย"] : ["ตั้งค่า", "English"];
+  await app.see(now);
+  await app.click(other, "button", true);
+  await app.see(thai["Settings"] === now ? "Settings" : thai["Settings"]);
+  const saved = (await app.calls("save_settings")).at(-1).args.settings;
+  expect(saved.language !== LANGUAGE[theme] && saved.maxPayloadTokens === 32000, "the switch saves the language and nothing else");
+  expect(await app.page.evaluate(() => document.querySelector("main input[inputmode=numeric]")?.value === "48000" || [...document.querySelectorAll("input[inputmode=numeric]")].some((i) => i.value === "48000")), "an unsaved edit survives the switch");
   await app.page.close();
 }
 
@@ -401,8 +419,8 @@ async function walkBundle(browser) {
   const server = await preview({ root, logLevel: "error", build: { outDir }, preview: { port: 4179, headers: { "Content-Security-Policy": conf.app.security.csp } } });
   try {
     const app = await openApp(browser, server.resolvedUrls.local[0], "light", false);
-    await app.see("Cookie siamcart_session");
-    for (const label of ["สแกนเว็บ", "Logs", "วินิจฉัย", "รายงาน", "ตั้งค่า", "Workspace"]) await app.go(label);
+    await app.see(app.say("Cookie without HttpOnly"));
+    for (const label of ["Web scan", "Logs", "Diagnose", "Reports", "Settings", "Workspace"]) await app.go(label);
     await app.page.waitForSelector(".react-flow__edge");
     await app.page.close();
   } finally {
@@ -411,10 +429,10 @@ async function walkBundle(browser) {
   }
 }
 
-await rm(path.join(out, "light"), { recursive: true, force: true });
-await rm(path.join(out, "dark"), { recursive: true, force: true });
-await rm(path.join(out, "960"), { recursive: true, force: true });
-for (const dir of ["light", "dark", "960"]) await mkdir(path.join(out, dir), { recursive: true });
+for (const dir of ["light", "light-960", "dark", "dark-960"]) {
+  await rm(path.join(out, dir), { recursive: true, force: true });
+  await mkdir(path.join(out, dir), { recursive: true });
+}
 
 const profile = await mkdtemp(path.join(tmpdir(), "webspector-chrome-"));
 const server = await createServer({ root, logLevel: "error", server: { port: 4178, strictPort: false, hmr: false } });
@@ -434,6 +452,7 @@ async function inOwnBrowser([name, walk], i) {
     await walk(browser);
   } catch (e) {
     problem(name, e.message);
+    await (await browser.pages()).at(-1).screenshot({ path: path.join(out, `failed ${name}.png`) });
   } finally {
     await browser.close();
   }

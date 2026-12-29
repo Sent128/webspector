@@ -52,7 +52,7 @@ impl CodeIndex {
     /// Re-chunks files whose content changed and drops deleted ones. Unchanged files keep their
     /// embeddings. Text is cleaned first, so the index is no second copy of a hardcoded secret.
     pub fn refresh(&mut self, workspace_id: &str, root: &Path, sanitizer: &Sanitizer) -> Result<IndexStatus> {
-        let root = root.canonicalize().map_err(|_| AppError::NotFound(format!("{}: ไม่พบโฟลเดอร์", root.display())))?;
+        let root = root.canonicalize().map_err(|_| AppError::NotFound(tr!("{path}: folder not found", path = root.display())))?;
         let tx = self.db.transaction()?;
         let mut known: HashMap<String, String> = tx
             .prepare("SELECT path, hash FROM files WHERE workspace = ?1")?
@@ -106,7 +106,7 @@ impl CodeIndex {
         let Some(dimension) = vectors.first().map(|(_, v)| v.len()) else { return Ok(()) };
         let usable = |v: &Vec<f32>| !v.is_empty() && v.len() == dimension && v.iter().all(|x| x.is_finite());
         if !vectors.iter().all(|(_, v)| usable(v)) {
-            return Err(AppError::Invalid(format!("model {model} ส่ง embedding ที่ใช้ไม่ได้ (ขนาดไม่เท่ากันหรือมีค่าที่ไม่ใช่ตัวเลข)")));
+            return Err(AppError::Invalid(tr!("The model {model} returned unusable embeddings (different sizes or values that are not numbers)", model)));
         }
         let tx = self.db.transaction()?;
         let id = model_table(&tx, model, dimension)?;

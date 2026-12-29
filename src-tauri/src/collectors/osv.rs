@@ -79,7 +79,7 @@ async fn advisory_ids(net: &Net, base: &str, packages: &[Package]) -> Result<BTr
             let body = json!({ "queries": queries }).to_string().into_bytes();
             let reply = net.json(SERVICE, ReadRequest::Query { url: url.clone(), headers: headers.clone(), body }).await?;
             let results = reply["results"].as_array().filter(|r| r.len() == batch.len());
-            let results = results.ok_or_else(|| AppError::Upstream("OSV.dev ตอบจำนวนผลลัพธ์ไม่ตรงกับที่ถาม".into()))?;
+            let results = results.ok_or_else(|| AppError::Upstream(tr!("OSV.dev returned a different number of results than requested")))?;
             for ((package, _), result) in batch.iter().zip(results) {
                 let ids = result["vulns"].as_array().into_iter().flatten().filter_map(|v| v["id"].as_str().map(str::to_string));
                 for id in ids {
@@ -95,7 +95,7 @@ async fn advisory_ids(net: &Net, base: &str, packages: &[Package]) -> Result<BTr
         }
         pending = next;
     }
-    Err(AppError::Upstream("OSV.dev ส่งผลลัพธ์หลายหน้าเกินไป".into()))
+    Err(AppError::Upstream(tr!("OSV.dev returned too many pages of results")))
 }
 
 fn query(package: &Package, page: Option<&str>) -> Value {
@@ -168,21 +168,23 @@ fn finding(package: &Package, ids: &[String], details: &HashMap<&str, Value>, ma
     }
     issues.sort_by_key(|issue| issue.severity.unwrap_or(Severity::Medium));
     let worst = issues.first()?;
-    let mut detail = issues.iter().map(Issue::line).collect::<Vec<_>>().join("\n");
-    if issues.iter().any(|issue| issue.severity.is_none()) {
-        detail.push_str("\nรายการที่ไม่ทราบระดับความรุนแรงนับเป็นระดับกลาง");
-    }
+    let lines = issues.iter().map(Issue::line).collect::<Vec<_>>().join("\n");
+    let detail = if issues.iter().any(|issue| issue.severity.is_none()) {
+        tr!("{issues}\nEntries of unknown severity count as medium", issues = lines)
+    } else {
+        lines.into()
+    };
     let Package { name, version, .. } = package;
     Some(Finding {
         rule: "dependency.vulnerable".into(),
         severity: worst.severity.unwrap_or(Severity::Medium),
         category: FindingCategory::Dependency,
-        title: format!("{name} {version} มีช่องโหว่ที่รู้จัก {} รายการ", issues.len()),
+        title: tr!("{name} {version} has {count} known vulnerabilities", name, version, count = issues.len()),
         detail,
         evidence: Some(format!("{} {name}@{version}", ecosystem_name(package.ecosystem))),
         remediation: Some(match fixes.as_slice() {
-            [] => "ยังไม่มีข้อมูลเวอร์ชันที่แก้แล้ว อ่าน advisory และพิจารณาเปลี่ยน package".into(),
-            fixes => format!("อัปเดตเป็นเวอร์ชันที่แก้แล้ว: {}", fixes.join(", ")),
+            [] => tr!("No fixed version is listed. Read the advisory and consider another package"),
+            fixes => tr!("Update to a fixed version: {versions}", versions = fixes.join(", ")),
         }),
         location: Some(manifests.iter().copied().collect::<Vec<_>>().join(", ")),
     })
@@ -211,7 +213,7 @@ impl Issue {
     }
 
     fn line(&self) -> String {
-        let summary = if self.summary.is_empty() { "ยังไม่ได้ดึงรายละเอียด" } else { &self.summary };
+        let summary = if self.summary.is_empty() { "details not fetched" } else { &self.summary };
         format!("{}: {summary}", self.label)
     }
 }
@@ -228,15 +230,15 @@ fn fixed_versions(advisory: &Value, package: &Package) -> Vec<String> {
 }
 
 fn incomplete(missing: usize, total: usize, stopped: Option<AppError>) -> Finding {
-    let reason = stopped.map_or_else(|| format!("แอปดึงไม่เกิน {MAX_DETAILS} รายการต่อครั้ง"), |error| error.to_string());
+    let reason = stopped.map_or_else(|| tr!("the app fetches at most {count} per run", count = MAX_DETAILS), AppError::into_message);
     Finding {
         rule: "dependency.details.incomplete".into(),
         severity: Severity::Info,
         category: FindingCategory::Dependency,
-        title: format!("ยังไม่ได้ดึงรายละเอียดของ advisory {missing} จาก {total} รายการ"),
-        detail: format!("ระดับความรุนแรงของรายการเหล่านั้นจึงยังไม่ทราบ และอาจสูงกว่าที่แสดง: {reason}"),
+        title: tr!("Details were not fetched for {missing} of {total} advisories", missing, total),
+        detail: tr!("Their severity is unknown and may be higher than shown: {reason}", reason),
         evidence: None,
-        remediation: Some("อัปเดต package ที่พบแล้วตรวจซ้ำ หรือเปิดหมายเลข advisory ที่ osv.dev".into()),
+        remediation: Some(tr!("Update the packages found and check again, or look up the advisory numbers on osv.dev")),
         location: None,
     }
 }
@@ -302,8 +304,8 @@ mod tests {
         let found = &findings[0];
         assert_eq!((found.severity, found.evidence.as_deref()), (Severity::High, Some("npm lodash@4.17.11")));
         assert_eq!(found.location.as_deref(), Some("lock, web/lock"));
-        assert_eq!(found.detail, "GHSA-high (CVE-2021-23337): Command injection\nGHSA-low: small");
-        assert!(found.remediation.as_deref().unwrap().ends_with("4.17.12, 4.17.21"));
+        assert_eq!(found.detail.to_string(), "GHSA-high (CVE-2021-23337): Command injection\nGHSA-low: small");
+        assert!(found.remediation.as_ref().unwrap().to_string().ends_with("4.17.12, 4.17.21"));
 
         let body: Value = server.received_requests().await.unwrap()[0].body_json().unwrap();
         assert_eq!(
@@ -323,7 +325,7 @@ mod tests {
         advisory(&server, "GHSA-gone", json!({ "id": "GHSA-gone", "withdrawn": "2024-01-01T00:00:00Z" })).await;
         let findings = check_at(&fast_net(), &server.uri(), &[dependency(Ecosystem::PyPi, "Foo_Bar", "1")]).await.unwrap();
         assert_eq!(findings.len(), 1);
-        assert_eq!((findings[0].severity, findings[0].detail.as_str()), (Severity::High, "PYSEC-1 (CVE-1): First line"));
+        assert_eq!((findings[0].severity, findings[0].detail.to_string()), (Severity::High, "PYSEC-1 (CVE-1): First line".into()));
         assert_eq!(findings[0].evidence.as_deref(), Some("PyPI foo-bar@1"));
     }
 
@@ -338,7 +340,7 @@ mod tests {
             advisory(&server, id, json!({ "id": id, "summary": id, "database_specific": { "severity": "LOW" } })).await;
         }
         let findings = check_at(&fast_net(), &server.uri(), &[dependency(Ecosystem::Npm, "x", "1")]).await.unwrap();
-        assert_eq!(findings[0].detail, "A: A\nB: B");
+        assert_eq!(findings[0].detail.to_string(), "A: A\nB: B");
     }
 
     #[tokio::test]
@@ -354,7 +356,7 @@ mod tests {
         assert_eq!(findings.len(), 502);
         let last = findings.last().unwrap();
         assert_eq!((last.rule.as_str(), last.severity), ("dependency.details.incomplete", Severity::Info));
-        assert!(last.title.contains("441 จาก 501"), "{}", last.title);
+        assert!(last.title.to_string().contains("441 of 501"), "{}", last.title);
         assert_eq!(findings.iter().filter(|f| f.severity == Severity::Low).count(), 60);
         assert_eq!(findings.iter().filter(|f| f.severity == Severity::Medium).count(), 441);
         let requests = server.received_requests().await.unwrap();

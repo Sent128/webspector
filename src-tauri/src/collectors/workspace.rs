@@ -43,7 +43,7 @@ pub(crate) fn read_up_to(root: &Path, relative: &str, max: u64) -> Result<String
 
 /// Like `read`, but fails when the text would differ from the bytes on disk.
 pub fn read_exact(root: &Path, relative: &str) -> Result<String> {
-    String::from_utf8(read_text(root, relative, MAX_READ)?).map_err(|_| AppError::Invalid(format!("{relative}: ไม่ใช่ไฟล์ UTF-8")))
+    String::from_utf8(read_text(root, relative, MAX_READ)?).map_err(|_| AppError::Invalid(tr!("{path}: not a UTF-8 file", path = relative)))
 }
 
 /// Whether `relative` would land inside `root`, also when it does not exist yet. A link on the way
@@ -58,31 +58,31 @@ pub fn stays_inside(root: &Path, relative: &str) -> bool {
 fn read_text(root: &Path, relative: &str, max: u64) -> Result<Vec<u8>> {
     let bytes = read_bytes(root, relative, max)?;
     if bytes[..bytes.len().min(8192)].contains(&0) {
-        return Err(AppError::Invalid(format!("{relative}: เป็นไฟล์ binary อ่านเป็นข้อความไม่ได้")));
+        return Err(AppError::Invalid(tr!("{path}: this is a binary file and cannot be read as text", path = relative)));
     }
     Ok(bytes)
 }
 
 fn read_bytes(root: &Path, relative: &str, max: u64) -> Result<Vec<u8>> {
-    let outside = || AppError::Invalid(format!("{relative}: อยู่นอก workspace จึงไม่อ่าน"));
+    let outside = || AppError::Invalid(tr!("{path}: outside the workspace, so it is not read", path = relative));
     let inner = Path::new(relative);
     if !inner.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir)) { return Err(outside()); }
     // `.git/config` can hold a remote URL with a token in it.
     if inner.components().any(|c| c.as_os_str() == ".git") {
-        return Err(AppError::Invalid(format!("{relative}: ไม่อ่านไฟล์ภายใน .git")));
+        return Err(AppError::Invalid(tr!("{path}: files inside .git are not read", path = relative)));
     }
     let root = canonical_root(root)?;
-    let missing = |_| AppError::NotFound(format!("{relative}: ไม่พบไฟล์ใน workspace"));
+    let missing = |_| AppError::NotFound(tr!("{path}: file not found in the workspace", path = relative));
     let path = root.join(inner).canonicalize().map_err(missing)?;
     if !path.starts_with(&root) { return Err(outside()); }
 
     let meta = path.metadata().map_err(missing)?;
-    if !meta.is_file() { return Err(AppError::Invalid(format!("{relative}: ไม่ใช่ไฟล์"))); }
+    if !meta.is_file() { return Err(AppError::Invalid(tr!("{path}: not a file", path = relative))); }
     let mut bytes = Vec::new();
     std::fs::File::open(&path)
         .and_then(|f| f.take(max + 1).read_to_end(&mut bytes))
-        .map_err(|e| AppError::Storage(format!("{relative}: อ่านไฟล์ไม่ได้: {e}")))?;
-    if bytes.len() as u64 > max { return Err(AppError::Invalid(format!("{relative}: ไฟล์ใหญ่เกิน {} MB", max >> 20))); }
+        .map_err(|e| AppError::Storage(tr!("{path}: could not be read: {reason}", path = relative, reason = e)))?;
+    if bytes.len() as u64 > max { return Err(AppError::Invalid(tr!("{path}: the file is larger than {megabytes} MB", path = relative, megabytes = max >> 20))); }
     Ok(bytes)
 }
 
@@ -102,8 +102,8 @@ pub fn commits_touching(root: &Path, files: &[String], limit: usize) -> Result<V
 
 fn canonical_root(root: &Path) -> Result<PathBuf> {
     let shown = root.display();
-    let path = root.canonicalize().map_err(|_| AppError::NotFound(format!("{shown}: ไม่พบโฟลเดอร์")))?;
-    if path.is_dir() { Ok(path) } else { Err(AppError::Invalid(format!("{shown}: ไม่ใช่โฟลเดอร์"))) }
+    let path = root.canonicalize().map_err(|_| AppError::NotFound(tr!("{path}: folder not found", path = shown)))?;
+    if path.is_dir() { Ok(path) } else { Err(AppError::Invalid(tr!("{path}: not a folder", path = shown))) }
 }
 
 /// Every text file the project keeps, as sorted paths relative to `root` with `/` separators.
@@ -254,7 +254,7 @@ impl History {
                 true
             })
             .ok()?;
-        if lines > MAX_DIFF_LINES { text.push_str(&format!("... (ตัด diff ออก {} บรรทัด)\n", lines - MAX_DIFF_LINES)); }
+        if lines > MAX_DIFF_LINES { text.push_str(&format!("... ({} diff lines cut)\n", lines - MAX_DIFF_LINES)); }
         Some(text)
     }
 }

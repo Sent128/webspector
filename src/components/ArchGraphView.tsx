@@ -1,6 +1,7 @@
 import { BaseEdge, Controls, type Edge, type EdgeProps, EdgeLabelRenderer, Handle, MarkerType, type Node, type NodeProps, type OnNodesChange, Position, ReactFlow, useReactFlow, useViewportStore } from "@xyflow/react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { edgePath, labelWidth, layoutGraph, type PlacedEdge, type PlacedNode } from "../lib/graph";
+import { t } from "../lib/i18n";
 import { EDGE_ORIGINS, edgeOriginLabel, nodeKindLabel } from "../lib/labels";
 import type { ArchGraph } from "../types/generated/ArchGraph";
 import type { EdgeOrigin } from "../types/generated/EdgeOrigin";
@@ -127,7 +128,7 @@ export function ArchGraphView({ graph }: { graph: ArchGraph }) {
   );
 
   if (graph.nodes.length === 0) {
-    return <Empty title="ยังวาดผังไม่ได้">ไม่พบ service ใน Dockerfile, docker-compose, Kubernetes, Terraform หรือ nginx.conf ของ workspace นี้</Empty>;
+    return <Empty title={t("No diagram yet")}>{t("No services were found in this workspace's Dockerfile, docker-compose, Kubernetes, Terraform or nginx.conf files")}</Empty>;
   }
 
   const onNodesChange: OnNodesChange<FlowNode> = (changes) => {
@@ -157,18 +158,18 @@ export function ArchGraphView({ graph }: { graph: ArchGraph }) {
               minZoom={0.2}
               maxZoom={2}
               ariaLabelConfig={{
-                "controls.ariaLabel": "ควบคุมผัง",
-                "controls.zoomIn.ariaLabel": "ซูมเข้า",
-                "controls.zoomOut.ariaLabel": "ซูมออก",
-                "controls.fitView.ariaLabel": "ดูทั้งผัง",
-                "node.a11yDescription.default": "กด Enter เพื่อดูรายละเอียด",
+                "controls.ariaLabel": t("Diagram controls"),
+                "controls.zoomIn.ariaLabel": t("Zoom in"),
+                "controls.zoomOut.ariaLabel": t("Zoom out"),
+                "controls.fitView.ariaLabel": t("Fit diagram"),
+                "node.a11yDescription.default": t("Press Enter for details"),
               }}
             >
               <Controls showInteractive={false} fitViewOptions={FIT} />
               <FitToWidth />
             </ReactFlow>
           </div>
-          <aside aria-label="รายละเอียด component" className="max-h-[540px] overflow-y-auto border-line p-4 max-[1159px]:border-t min-[1160px]:border-l">
+          <aside aria-label={t("Component details")} className="max-h-[540px] overflow-y-auto border-line p-4 max-[1159px]:border-t min-[1160px]:border-l">
             <NodeAside graph={graph} selectedId={selectedId} onSelect={setSelectedId} />
           </aside>
         </div>
@@ -180,13 +181,13 @@ export function ArchGraphView({ graph }: { graph: ArchGraph }) {
 
 function Legend({ origins }: { origins: EdgeOrigin[] }) {
   return (
-    <ul aria-label="ความหมายของเส้น" className="flex flex-wrap gap-x-6 gap-y-1 pb-2 text-xs text-ink-2">
+    <ul aria-label={t("Line styles")} className="flex flex-wrap gap-x-6 gap-y-1 pb-2 text-xs text-ink-2">
       {origins.map((o) => (
         <li key={o} className="flex items-center gap-2">
           <svg width="34" height="6" aria-hidden="true">
             <line x1="0" y1="3" x2="34" y2="3" style={{ stroke: LINE[o].stroke, strokeWidth: LINE[o].width, strokeDasharray: LINE[o].dash }} />
           </svg>
-          {edgeOriginLabel[o]}
+          {t(edgeOriginLabel[o])}
         </li>
       ))}
     </ul>
@@ -198,8 +199,8 @@ function NodeAside({ graph, selectedId, onSelect }: { graph: ArchGraph; selected
   if (!node) {
     return (
       <>
-        <h3 className="text-sm">Component ทั้งหมด ({graph.nodes.length})</h3>
-        <p className="pb-2 text-xs text-ink-3">เลือกจากผังหรือรายการนี้เพื่อดูที่มา</p>
+        <h3 className="text-sm">{t("All components ({count})", { count: graph.nodes.length })}</h3>
+        <p className="pb-2 text-xs text-ink-3">{t("Select one here or in the diagram to see where it comes from")}</p>
         <ul>
           {graph.nodes.map((n) => (
             <li key={n.id}>
@@ -216,8 +217,8 @@ function NodeAside({ graph, selectedId, onSelect }: { graph: ArchGraph; selected
   }
   const label = (id: string) => graph.nodes.find((n) => n.id === id)?.label ?? id;
   const links = [
-    ...graph.edges.filter((e) => e.from === node.id).map((e) => ({ edge: e, text: `ไป ${label(e.to)}` })),
-    ...graph.edges.filter((e) => e.to === node.id).map((e) => ({ edge: e, text: `มาจาก ${label(e.from)}` })),
+    ...graph.edges.filter((e) => e.from === node.id).map((e) => ({ edge: e, text: t("To {label}", { label: label(e.to) }) })),
+    ...graph.edges.filter((e) => e.to === node.id).map((e) => ({ edge: e, text: t("From {label}", { label: label(e.from) }) })),
   ];
   return (
     <div className="space-y-4">
@@ -230,21 +231,21 @@ function NodeAside({ graph, selectedId, onSelect }: { graph: ArchGraph; selected
           </p>
         </div>
         <Button variant="quiet" small onClick={() => onSelect(null)}>
-          ดูทั้งหมด
+          {t("Show all")}
         </Button>
       </div>
-      <Lines title="มาจากไฟล์" lines={node.sources} none="ไม่มีไฟล์อ้างถึง รู้จักจาก trace หรือ AI เท่านั้น" />
-      {node.details.length > 0 && <Lines title="รายละเอียด" lines={node.details} />}
+      <Lines title={t("Found in files")} lines={node.sources} none={t("No file mentions it. It is known only from traces or AI")} />
+      {node.details.length > 0 && <Lines title={t("Details")} lines={node.details} />}
       <div>
-        <h4 className="pb-1 text-xs text-ink-3">การเชื่อมต่อ</h4>
-        {links.length === 0 && <p className="text-sm text-ink-2">ไม่มี</p>}
+        <h4 className="pb-1 text-xs text-ink-3">{t("Connections")}</h4>
+        {links.length === 0 && <p className="text-sm text-ink-2">{t("None")}</p>}
         <ul className="space-y-1.5 text-sm">
           {links.map(({ edge, text }, i) => (
             <li key={i}>
               {text}
               <span className="block text-xs text-ink-3">
                 {edge.label && `${edge.label} · `}
-                {edgeOriginLabel[edge.origin]}
+                {t(edgeOriginLabel[edge.origin])}
               </span>
             </li>
           ))}
@@ -276,7 +277,7 @@ function PrintedGraph({ graph }: { graph: ArchGraph }) {
   return (
     <div className="print-only keep">
       <Legend origins={EDGE_ORIGINS.filter((o) => graph.edges.some((e) => e.origin === o))} />
-      <svg viewBox={`0 0 ${width} ${height}`} width="100%" role="img" aria-label="ผังระบบ" style={{ maxWidth: width, maxHeight: "200mm" }}>
+      <svg viewBox={`0 0 ${width} ${height}`} width="100%" role="img" aria-label={t("System diagram")} style={{ maxWidth: width, maxHeight: "200mm" }}>
         {edges.map(({ id, edge, points, label }) => {
           const line = LINE[edge.origin];
           return (

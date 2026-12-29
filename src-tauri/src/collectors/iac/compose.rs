@@ -13,7 +13,7 @@ pub fn read<'a>(sources: impl Iterator<Item = &'a Source>, dockerfiles: &BTreeMa
     for source in sources {
         let Some(file) = report.parsed(&source.path, yaml::parse(&source.text)) else { continue };
         if at(&file, "services").and_then(Value::as_mapping).is_none() {
-            report.warnings.push(format!("{}: อ่านไม่สำเร็จ: ไม่พบ services", source.path));
+            report.warnings.push(tr!("{path}: could not be read: no services found", path = source.path));
             continue;
         }
         for (name, service) in entries(&file, "services") { read_service(name, service, source, dockerfiles, &mut owners, report); }

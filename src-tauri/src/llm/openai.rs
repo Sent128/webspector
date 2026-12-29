@@ -34,7 +34,7 @@ pub async fn complete(target: &Target, key: Option<&str>, request: Request<'_>) 
         Some("content_filter") => return Err(refused("content_filter")),
         _ => {}
     }
-    let text = choice["message"]["content"].as_str().ok_or_else(|| AppError::Upstream("provider ไม่ได้ส่งข้อความกลับมา".into()))?;
+    let text = choice["message"]["content"].as_str().ok_or_else(|| AppError::Upstream(tr!("The provider returned no text")))?;
     Ok(Reply { text: text.into(), input_tokens: tokens(&reply["usage"]["prompt_tokens"]), output_tokens: tokens(&reply["usage"]["completion_tokens"]) })
 }
 

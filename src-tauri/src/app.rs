@@ -54,7 +54,7 @@ const EMBED_BATCH: usize = 16;
 
 /// Parsing, Git and SQLite work runs off the async threads so the window stays responsive.
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
-    tokio::task::spawn_blocking(work).await.map_err(|e| AppError::Storage(format!("งานเบื้องหลังล้มเหลว: {e}")))?
+    tokio::task::spawn_blocking(work).await.map_err(|e| AppError::Storage(tr!("A background task failed: {error}", error = e)))?
 }
 
 impl App {
@@ -89,7 +89,7 @@ impl App {
         llm::parse_base(&settings.ollama_url)?;
         llm::parse_base(&settings.open_ai_compatible_url)?;
         if !(4_000..=400_000).contains(&settings.max_payload_tokens) {
-            return Err(AppError::Invalid("เพดาน token ต้องอยู่ระหว่าง 4,000 ถึง 400,000".into()));
+            return Err(AppError::Invalid(tr!("The token limit must be between 4,000 and 400,000")));
         }
         self.db.save_settings(&settings)?;
         // They were made with the old redaction rules, model and destination.
@@ -104,7 +104,7 @@ impl App {
     }
     pub fn set_secret(&self, slot: SecretSlot, value: &str) -> Result<()> {
         let value = value.trim();
-        if value.is_empty() { return Err(AppError::Invalid("ค่าที่กรอกว่างเปล่า".into())); }
+        if value.is_empty() { return Err(AppError::Invalid(tr!("The value is empty"))); }
         self.secrets.set(slot, value)?;
         self.db.mark_slot(slot, true)
     }
@@ -113,7 +113,7 @@ impl App {
         self.db.mark_slot(slot, false)
     }
     fn secret(&self, slot: SecretSlot) -> Result<String> {
-        self.optional_secret(slot)?.ok_or_else(|| AppError::MissingSecret(format!("ยังไม่ได้ตั้งค่า token ของ {slot:?}")))
+        self.optional_secret(slot)?.ok_or_else(|| AppError::MissingSecret(tr!("No token is set for {slot}", slot = format!("{slot:?}"))))
     }
     fn optional_secret(&self, slot: SecretSlot) -> Result<Option<String>> {
         // An empty slot never touches the keychain, so it never shows an access prompt.
@@ -143,7 +143,7 @@ impl App {
         let (path, label) = (path.to_owned(), name.clone());
         let raw = blocking(move || {
             let size = std::fs::metadata(&path)?.len();
-            if size > LOG_FILE_LIMIT { return Err(AppError::Invalid("ไฟล์ใหญ่เกิน 200 MB ลองตัดเฉพาะช่วงเวลาที่สนใจ".into())); }
+            if size > LOG_FILE_LIMIT { return Err(AppError::Invalid(tr!("The file is larger than 200 MB. Cut it down to the time range you need"))); }
             collectors::logs::parse(&name, &String::from_utf8_lossy(&std::fs::read(&path)?))
         })
         .await?;
@@ -195,7 +195,7 @@ impl App {
             {
                 let mut clean = |s: &mut String| sanitizer.clean_string(s, &mut tally);
                 clean(&mut label);
-                warnings.iter_mut().for_each(&mut clean);
+                for w in &mut warnings { w.map_data(&mut clean); }
                 for m in &mut metrics { clean(&mut m.name); }
                 for d in &mut dependencies { clean(&mut d.from); clean(&mut d.to); }
                 for g in &mut groups {
@@ -217,8 +217,8 @@ impl App {
     pub async fn open_workspace(&self, path: &Path) -> Result<WorkspaceInfo> {
         let path = path.to_owned();
         let info = blocking(move || {
-            let root = path.canonicalize().map_err(|_| AppError::NotFound("ไม่พบโฟลเดอร์นี้".into()))?;
-            if !root.is_dir() { return Err(AppError::Invalid("ต้องเลือกโฟลเดอร์ ไม่ใช่ไฟล์".into())); }
+            let root = path.canonicalize().map_err(|_| AppError::NotFound(tr!("Folder not found")))?;
+            if !root.is_dir() { return Err(AppError::Invalid(tr!("Choose a folder, not a file"))); }
             // Derived from the path, so reopening a folder finds its existing index.
             let id = hex::encode(&Sha256::digest(root.to_string_lossy().as_bytes())[..16]);
             let label = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| root.display().to_string());
@@ -232,7 +232,7 @@ impl App {
         let slot = match repo.source {
             WorkspaceSource::GitHub => SecretSlot::GitHub,
             WorkspaceSource::GitLab => SecretSlot::GitLab,
-            WorkspaceSource::Local => return Err(AppError::Invalid("ต้องเลือก GitHub หรือ GitLab".into())),
+            WorkspaceSource::Local => return Err(AppError::Invalid(tr!("Choose GitHub or GitLab"))),
         };
         let token = self.optional_secret(slot)?;
         let key = format!("{:?} {} {} {:?}", repo.source, repo.base_url, repo.repo, repo.reference);
@@ -303,7 +303,7 @@ impl App {
     async fn embedding_host(&self, settings: &Settings) -> Result<url::Url> {
         let base = llm::parse_base(&settings.ollama_url)?;
         if !crate::net::is_local(&base).await {
-            return Err(AppError::Invalid("สร้าง embedding ได้เฉพาะกับ Ollama ในเครื่องหรือเครือข่ายภายใน เพราะต้องส่ง source code ทั้ง workspace".into()));
+            return Err(AppError::Invalid(tr!("Embeddings need the source code of the whole workspace, so they only run on an Ollama server on this computer or the local network")));
         }
         Ok(base)
     }
@@ -341,7 +341,7 @@ impl App {
     pub async fn prepare_diagnosis(&self, request: DiagnosisRequest) -> Result<PayloadPreview> {
         let settings = self.db.settings()?;
         let target = Target::from_settings(&settings, settings.provider)?;
-        if target.model.trim().is_empty() { return Err(AppError::Invalid("ยังไม่ได้เลือกโมเดลในหน้าตั้งค่า".into())); }
+        if target.model.trim().is_empty() { return Err(AppError::Invalid(tr!("Choose a model in Settings first"))); }
         self.net.guard_confidential(&target.base).await?;
         let is_local = crate::net::is_local(&target.base).await;
 
@@ -351,7 +351,7 @@ impl App {
         if request.agent == AgentKind::Architecture { graph = with_traces(graph, &evidence.logs); }
 
         let sections = evidence.sections(request.agent);
-        if sections.is_empty() { return Err(AppError::Invalid("ไม่มีข้อมูลให้วิเคราะห์ เลือก workspace ผลสแกน หรือ log ก่อน".into())); }
+        if sections.is_empty() { return Err(AppError::Invalid(tr!("There is nothing to analyze. Choose a workspace, a scan or logs first"))); }
         let sanitizer = Sanitizer::new(&settings.custom_rules)?;
         // The report keeps and exports this graph, and the model answers with the ids it saw.
         let graph = graph.map(|g| clean_graph(&g, &sanitizer)).transpose()?;
@@ -377,7 +377,7 @@ impl App {
             root: workspace.map(|w| w.root.into()),
             graph: graph.filter(|_| agent == AgentKind::Architecture),
         };
-        if self.db.settings()? != settings { return Err(AppError::Invalid("ตั้งค่าถูกแก้ระหว่างเตรียมข้อมูล สร้างพรีวิวใหม่อีกครั้ง".into())); }
+        if self.db.settings()? != settings { return Err(AppError::Invalid(tr!("The settings changed while the payload was being prepared. Create a new preview"))); }
         let mut queue = self.prepared.lock().expect("lock");
         if queue.len() == KEEP_PREPARED { queue.pop_front(); }
         queue.push_back(Arc::new(prepared));
@@ -399,7 +399,7 @@ impl App {
         };
         let Some(ws) = workspace else { return Ok(evidence) };
         let root = PathBuf::from(&ws.root);
-        if !root.is_dir() { return Err(AppError::NotFound("โฟลเดอร์ของ workspace นี้ถูกย้ายหรือลบไปแล้ว".into())); }
+        if !root.is_dir() { return Err(AppError::NotFound(tr!("The folder of this workspace was moved or deleted"))); }
 
         if request.agent == AgentKind::BugTriage {
             let all_frames: Vec<StackFrame> = evidence.groups.iter().flat_map(|g| g.frames.clone()).collect();
@@ -453,11 +453,11 @@ impl App {
     /// Sends exactly the previewed payload.
     pub async fn run_diagnosis(&self, payload_id: &str) -> Result<Diagnosis> {
         let prepared = self.prepared.lock().expect("lock").iter().find(|p| p.preview.id == payload_id).cloned()
-            .ok_or_else(|| AppError::NotFound("payload นี้หมดอายุแล้ว สร้างพรีวิวใหม่อีกครั้ง".into()))?;
+            .ok_or_else(|| AppError::NotFound(tr!("This payload has expired. Create a new preview")))?;
         // Registered before anything can wait, so a cancel is never lost.
         let cancel = Arc::new(Notify::new());
         match self.running.lock().expect("lock").entry(payload_id.into()) {
-            Entry::Occupied(_) => return Err(AppError::Invalid("payload นี้กำลังส่งอยู่แล้ว".into())),
+            Entry::Occupied(_) => return Err(AppError::Invalid(tr!("This payload is already being sent"))),
             Entry::Vacant(slot) => { slot.insert(cancel.clone()); }
         }
         let schema = agents::schema(prepared.preview.agent);
@@ -471,7 +471,7 @@ impl App {
         };
         let reply = tokio::select! {
             biased;
-            () = cancel.notified() => Err(AppError::Invalid("ยกเลิกแล้ว".into())),
+            () = cancel.notified() => Err(AppError::Invalid(tr!("Cancelled"))),
             reply = send => reply,
         };
         self.running.lock().expect("lock").remove(payload_id);
@@ -521,8 +521,8 @@ impl App {
     }
 
     pub fn export_diagnosis(&self, id: &str, format: ExportFormat, path: &Path) -> Result<()> {
-        let text = report::render(&self.diagnosis(id)?, format)?;
-        std::fs::write(path, text).map_err(|e| AppError::Storage(format!("เขียนไฟล์ไม่สำเร็จ: {e}")))
+        let text = report::render(&self.diagnosis(id)?, format, self.db.settings()?.language)?;
+        std::fs::write(path, text).map_err(|e| AppError::Storage(tr!("Could not write the file: {error}", error = e)))
     }
 }
 
@@ -537,9 +537,9 @@ fn describe(id: String, root: &Path, label: String, source: WorkspaceSource) -> 
 
 /// Adds services and calls seen in traces to the graph read from config.
 fn clean_graph(graph: &ArchGraph, sanitizer: &Sanitizer) -> Result<ArchGraph> {
-    let mut value = serde_json::to_value(graph).map_err(|e| AppError::Storage(e.to_string()))?;
+    let mut value = serde_json::to_value(graph).map_err(|e| AppError::Storage(e.to_string().into()))?;
     sanitizer.clean_json(&mut value, &mut Tally::default());
-    serde_json::from_value(value).map_err(|e| AppError::Storage(e.to_string()))
+    serde_json::from_value(value).map_err(|e| AppError::Storage(e.to_string().into()))
 }
 
 fn with_traces(graph: Option<ArchGraph>, logs: &[LogBatch]) -> Option<ArchGraph> {

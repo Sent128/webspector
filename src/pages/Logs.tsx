@@ -9,16 +9,17 @@ import { useApp } from "../hooks/useApp";
 import { useResource } from "../hooks/useResource";
 import { isBusy } from "../lib/diagnose";
 import { formatCount, formatDateTime, formatMetric } from "../lib/format";
+import { msg, t, tn } from "../lib/i18n";
 import { ipc } from "../lib/ipc";
 import { connectorLabel, logSourceLabel } from "../lib/labels";
 import type { LogBatch } from "../types/generated/LogBatch";
 
 const HOURS = [
-  { value: 1, label: "1 ชั่วโมงล่าสุด" },
-  { value: 6, label: "6 ชั่วโมงล่าสุด" },
-  { value: 24, label: "24 ชั่วโมงล่าสุด" },
-  { value: 72, label: "3 วันล่าสุด" },
-  { value: 168, label: "7 วันล่าสุด" },
+  { value: 1, label: msg("Last hour") },
+  { value: 6, label: msg("Last 6 hours") },
+  { value: 24, label: msg("Last 24 hours") },
+  { value: 72, label: msg("Last 3 days") },
+  { value: 168, label: msg("Last 7 days") },
 ];
 
 export function Logs() {
@@ -34,7 +35,7 @@ export function Logs() {
   };
   const load = useAction(async (from: "file" | "connector") => {
     if (from === "file") {
-      const path = await openDialog({ title: "เลือกไฟล์ log", multiple: false, directory: false, filters: [{ name: "Log", extensions: ["log", "txt", "json", "jsonl"] }] });
+      const path = await openDialog({ title: t("Choose a log file"), multiple: false, directory: false, filters: [{ name: "Log", extensions: ["log", "txt", "json", "jsonl"] }] });
       if (path) loaded(await ipc.importLogFile(path));
       return;
     }
@@ -44,14 +45,14 @@ export function Logs() {
 
   return (
     <>
-      <PageHeader title="Logs" lead="เก็บเฉพาะ WARN ขึ้นไป, HTTP 5xx และ slow query รวม error ที่ซ้ำกันเป็นกลุ่ม และปิดบัง secret กับข้อมูลส่วนตัวก่อนบันทึกในเครื่อง" />
+      <PageHeader title="Logs" lead={t("Keeps only WARN and above, HTTP 5xx and slow queries. Groups repeated errors, and redacts secrets and personal data before saving on this computer")} />
       <div className="mb-8 flex flex-wrap items-end gap-x-3 gap-y-4">
         <Button variant="primary" busy={load.running} onClick={() => load.start("file")}>
-          Import ไฟล์
+          {t("Import a file")}
         </Button>
         {settings.connectors.length > 0 ? (
           <>
-            <Field label="ดึงจาก connector" className="ml-3 w-64">
+            <Field label={t("Fetch from a connector")} className="ml-3 w-64">
               {(props) => (
                 <select {...props} className="input" value={connector} onChange={(e) => setConnector(Number(e.target.value))}>
                   {settings.connectors.map((c, i) => (
@@ -62,34 +63,34 @@ export function Logs() {
                 </select>
               )}
             </Field>
-            <Field label="ช่วงเวลา" className="w-40">
+            <Field label={t("Time range")} className="w-40">
               {(props) => (
                 <select {...props} className="input" value={hours} onChange={(e) => setHours(Number(e.target.value))}>
                   {HOURS.map((h) => (
                     <option key={h.value} value={h.value}>
-                      {h.label}
+                      {t(h.label)}
                     </option>
                   ))}
                 </select>
               )}
             </Field>
             <Button busy={load.running} disabled={!settings.connectors[connector]} onClick={() => load.start("connector")}>
-              ดึง logs
+              {t("Fetch logs")}
             </Button>
           </>
         ) : (
-          <Button onClick={() => go({ page: "settings", section: "connectors" })}>เพิ่ม connector เพื่อดึงจาก Sentry, Datadog, CloudWatch, Jaeger</Button>
+          <Button onClick={() => go({ page: "settings", section: "connectors" })}>{t("Add a connector to fetch from Sentry, Datadog, CloudWatch and Jaeger")}</Button>
         )}
-        <HistoryPicker kind="logs" label="ชุดก่อนหน้า" value={open.logsId} onPick={(id) => go({ page: "logs", id })} className="ml-auto w-64" />
+        <HistoryPicker kind="logs" label={t("Earlier logs")} value={open.logsId} onPick={(id) => go({ page: "logs", id })} className="ml-auto w-64" />
       </div>
       <div className="space-y-6">
         <ActionError state={load.state} />
         {load.running ? (
-          <Loading label="กำลังอ่าน รวมกลุ่ม และปิดบังข้อมูล" />
+          <Loading label={t("Reading, grouping and redacting")} />
         ) : open.logsId ? (
           <Batch key={open.logsId} id={open.logsId} />
         ) : (
-          load.state.status !== "error" && <Empty title="ยังไม่ได้เปิด logs">Import ไฟล์ .log .txt .json หรือ .jsonl ได้ทันที ไฟล์ถูกอ่านในเครื่องนี้เท่านั้น</Empty>
+          load.state.status !== "error" && <Empty title={t("No logs open")}>{t("Import a .log, .txt, .json or .jsonl file. It is read on this computer only")}</Empty>
         )}
       </div>
     </>
@@ -99,7 +100,7 @@ export function Logs() {
 function Batch({ id }: { id: string }) {
   const { resource, reload } = useResource(id, () => ipc.getLogs(id));
   return (
-    <Loaded from={resource} onRetry={reload} loading="กำลังโหลด logs">
+    <Loaded from={resource} onRetry={reload} loading={t("Loading logs")}>
       {(batch) => <BatchDetail batch={batch} />}
     </Loaded>
   );
@@ -134,31 +135,31 @@ function BatchDetail({ batch }: { batch: LogBatch }) {
         <Facts
           className="mt-1"
           rows={[
-            ["ที่มา", `${logSourceLabel[batch.source]} · นำเข้า ${formatDateTime(batch.importedAt)}`],
-            ["เก็บไว้", `${formatCount(batch.keptEvents)} จาก ${formatCount(batch.totalEvents)} events รวมเป็น ${batch.groups.length} กลุ่ม`],
-            ["ปิดบังแล้ว", <RedactionCounts counts={batch.redactions} />],
+            [t("Source"), t("{source} · imported {time}", { source: t(logSourceLabel[batch.source]), time: formatDateTime(batch.importedAt) })],
+            [t("Kept"), t("{kept} of {total} events · Groups: {groups}", { kept: formatCount(batch.keptEvents), total: formatCount(batch.totalEvents), groups: batch.groups.length })],
+            [t("Redacted"), <RedactionCounts counts={batch.redactions} />],
           ]}
         />
       </div>
       {batch.warnings.length > 0 && (
-        <Notice tone="warn" title={`อ่านได้ไม่ครบ ${batch.warnings.length} จุด`}>
+        <Notice tone="warn" title={tn(batch.warnings.length, "{count} part could not be read", "{count} parts could not be read")}>
           <ul>
             {batch.warnings.map((w, i) => (
-              <li key={i}>{w}</li>
+              <li key={i}>{t(w)}</li>
             ))}
           </ul>
         </Notice>
       )}
       {batch.groups.length === 0 ? (
-        <Empty title="ไม่พบ error ในชุดนี้">อ่านแล้ว {formatCount(batch.totalEvents)} events ไม่มีรายการระดับ WARN ขึ้นไป, HTTP 5xx หรือ slow query</Empty>
+        <Empty title={t("No errors in these logs")}>{t("Read {count} events. None are WARN or above, HTTP 5xx or a slow query", { count: formatCount(batch.totalEvents) })}</Empty>
       ) : (
         <Section
-          title="กลุ่ม error"
-          meta={`${groups.length === batch.groups.length ? groups.length : `${groups.length} จาก ${batch.groups.length}`} กลุ่ม เลือกกลุ่มที่ต้องการวินิจฉัย`}
-          actions={<input className="input w-60" type="search" aria-label="กรองกลุ่ม error" placeholder="กรองด้วยข้อความหรือ service" value={filter} onChange={(e) => setFilter(e.target.value)} />}
+          title={t("Error groups")}
+          meta={t("Showing {shown} of {total}. Choose the ones to diagnose", { shown: groups.length, total: batch.groups.length })}
+          actions={<input className="input w-60" type="search" aria-label={t("Filter error groups")} placeholder={t("Filter by text or service")} value={filter} onChange={(e) => setFilter(e.target.value)} />}
         >
           {groups.length === 0 ? (
-            <Empty title="ไม่มีกลุ่มที่ตรงกับคำค้น" action={<Button onClick={() => setFilter("")}>ล้างคำค้น</Button>} />
+            <Empty title={t("No groups match the filter")} action={<Button onClick={() => setFilter("")}>{t("Clear filter")}</Button>} />
           ) : (
             <LogGroups
               groups={groups}
@@ -166,7 +167,7 @@ function BatchDetail({ batch }: { batch: LogBatch }) {
               onToggle={toggle}
               detailAction={(g) => (
                 <Button small disabled={busy} onClick={() => start([g.fingerprint])}>
-                  วินิจฉัยบัคนี้
+                  {t("Diagnose this bug")}
                 </Button>
               )}
             />
@@ -174,25 +175,25 @@ function BatchDetail({ batch }: { batch: LogBatch }) {
           {selected.size > 0 && (
             <div className="sticky bottom-[-40px] mt-3 flex flex-wrap items-center gap-4 border-t border-line-strong bg-bg py-3">
               <Button variant="primary" disabled={busy} onClick={() => start([...selected])}>
-                {selected.size > 1 ? `วินิจฉัย ${selected.size} กลุ่มนี้` : "วินิจฉัยบัคนี้"}
+                {selected.size > 1 ? tn(selected.size, "Diagnose {count} group", "Diagnose {count} groups") : t("Diagnose this bug")}
               </Button>
-              <Button onClick={() => setSelected(new Set())}>ล้างที่เลือก</Button>
-              <p className="text-sm text-ink-2">{busy ? "มีงานวินิจฉัยที่ยังไม่เสร็จ รอให้เสร็จหรือยกเลิกก่อน" : "ขั้นต่อไปคือตรวจ payload ยังไม่มีอะไรถูกส่ง"}</p>
+              <Button onClick={() => setSelected(new Set())}>{t("Clear selection")}</Button>
+              <p className="text-sm text-ink-2">{busy ? t("A diagnosis is still running. Wait for it or cancel it first") : t("Next you check the payload. Nothing is sent yet")}</p>
             </div>
           )}
         </Section>
       )}
       {batch.metrics.length > 0 && (
-        <Section title="Metrics" meta={`${batch.metrics.length} ชุดในช่วงเวลาเดียวกัน`}>
+        <Section title="Metrics" meta={t("{count} series from the same period", { count: batch.metrics.length })}>
           <table className="tbl">
             <thead>
               <tr>
-                <th>ชื่อ</th>
-                <th className="num w-24">ต่ำสุด</th>
-                <th className="num w-24">เฉลี่ย</th>
-                <th className="num w-24">สูงสุด</th>
-                <th className="w-40">สูงสุดเมื่อ</th>
-                <th className="num w-24">ล่าสุด</th>
+                <th>{t("Name")}</th>
+                <th className="num w-24">{t("Min")}</th>
+                <th className="num w-24">{t("Average")}</th>
+                <th className="num w-24">{t("Max")}</th>
+                <th className="w-40">{t("Max at")}</th>
+                <th className="num w-24">{t("Latest")}</th>
               </tr>
             </thead>
             <tbody>
@@ -214,13 +215,13 @@ function BatchDetail({ batch }: { batch: LogBatch }) {
         </Section>
       )}
       {batch.dependencies.length > 0 && (
-        <Section title="การเรียกระหว่าง service" meta="จาก trace">
+        <Section title={t("Calls between services")} meta={t("From traces")}>
           <table className="tbl max-w-2xl">
             <thead>
               <tr>
-                <th>จาก</th>
-                <th>ไป</th>
-                <th className="num w-24">ครั้ง</th>
+                <th>{t("From")}</th>
+                <th>{t("To")}</th>
+                <th className="num w-24">{t("Calls")}</th>
               </tr>
             </thead>
             <tbody>

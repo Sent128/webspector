@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ActionError, Button, Choice, PageHeader } from "../../components/ui";
 import { useAction } from "../../hooks/useAction";
 import { useApp } from "../../hooks/useApp";
+import { t } from "../../lib/i18n";
 import type { Settings } from "../../types/generated/Settings";
 import { AiSection } from "./AiSection";
 import { ConnectorsSection } from "./ConnectorsSection";
@@ -15,7 +16,9 @@ export interface SectionProps {
 
 export function SettingsPage() {
   const { settings, saveSettings, open, go } = useApp();
-  const [draft, setDraft] = useState(settings);
+  const [edits, setDraft] = useState(settings);
+  // The language applies at once, also from the sidebar, so a draft never holds an older one.
+  const draft = { ...edits, language: settings.language };
   const save = useAction(async () => setDraft(await saveSettings(draft)));
   const edit = (change: Partial<Settings>) => setDraft((d) => ({ ...d, ...change }));
   const dirty = JSON.stringify(draft) !== JSON.stringify(settings);
@@ -23,16 +26,16 @@ export function SettingsPage() {
 
   return (
     <>
-      <PageHeader title="ตั้งค่า" />
+      <PageHeader title={t("Settings")} />
       <Choice
-        label="หมวดตั้งค่า"
+        label={t("Settings sections")}
         value={section}
         onChange={(next) => go({ page: "settings", section: next })}
         options={[
           { value: "ai", label: "AI" },
-          { value: "privacy", label: "ความเป็นส่วนตัว" },
+          { value: "privacy", label: t("Privacy") },
           { value: "connectors", label: "Connectors" },
-          { value: "secrets", label: "Keys และ tokens" },
+          { value: "secrets", label: t("Keys and tokens") },
         ]}
       />
       <div className="pt-6">
@@ -46,12 +49,12 @@ export function SettingsPage() {
           <ActionError state={save.state} />
           <div className="flex flex-wrap items-center gap-3">
             <Button variant="primary" busy={save.running} onClick={() => save.start()}>
-              บันทึก
+              {t("Save")}
             </Button>
             <Button disabled={save.running} onClick={() => setDraft(settings)}>
-              ทิ้งที่แก้
+              {t("Discard changes")}
             </Button>
-            <p className="text-sm text-ink-2">มีการแก้ไขที่ยังไม่ได้บันทึก</p>
+            <p className="text-sm text-ink-2">{t("There are unsaved changes")}</p>
           </div>
         </div>
       )}

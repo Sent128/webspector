@@ -18,6 +18,7 @@ use x509_parser::prelude::{FromDer, GeneralName, X509Certificate};
 use x509_parser::public_key::PublicKey;
 
 use crate::error::{AppError, Result};
+use crate::i18n::Message;
 use crate::net::Net;
 use crate::types::{CertificateInfo, TlsInfo};
 
@@ -33,10 +34,7 @@ pub async fn probe(net: &Net, url: &Url) -> Result<Probe> {
     let main = match handshake(net, url, &[&TLS13, &TLS12]).await? {
         Attempt::Completed(done) => done,
         Attempt::Refused(reason) => {
-            return Err(AppError::Network(format!(
-                "ทำ TLS handshake กับ {} ไม่สำเร็จ: {reason} (แอปนี้ใช้ได้เฉพาะ TLS 1.2 และ 1.3)",
-                url.host_str().unwrap_or_default()
-            )));
+            return Err(AppError::Network(tr!("The TLS handshake with {host} failed: {reason} (this app supports only TLS 1.2 and 1.3)", host = url.host_str().unwrap_or_default(), reason)));
         }
     };
     let used_tls13 = main.version == ProtocolVersion::TLSv1_3;
@@ -70,7 +68,7 @@ struct Completed {
     cipher_suite: String,
     alpn: Option<String>,
     certificate: Option<CertificateDer<'static>>,
-    trust_error: Option<String>,
+    trust_error: Option<Message>,
     connect_time: Duration,
     handshake_time: Duration,
 }
@@ -101,7 +99,7 @@ async fn handshake(net: &Net, url: &Url, versions: &[&'static SupportedProtocolV
         Ok(Ok(stream)) => stream,
         Ok(Err(error)) => return Ok(Attempt::Refused(error.to_string())),
         Err(_) => {
-            return Err(AppError::Network(format!("{} ไม่ตอบ TLS handshake ภายในเวลา", url.host_str().unwrap_or_default())));
+            return Err(AppError::Network(tr!("{host} did not answer the TLS handshake in time", host = url.host_str().unwrap_or_default())));
         }
     };
     let handshake_time = started.elapsed();
@@ -120,10 +118,10 @@ async fn handshake(net: &Net, url: &Url, versions: &[&'static SupportedProtocolV
     Ok(Attempt::Completed(completed))
 }
 
-fn internal(error: rustls::Error) -> AppError { AppError::Network(format!("ตั้งค่า TLS ไม่สำเร็จ: {error}")) }
+fn internal(error: rustls::Error) -> AppError { AppError::Network(tr!("TLS could not be set up: {error}", error)) }
 
 fn server_name(url: &Url) -> Result<ServerName<'static>> {
-    let invalid = || AppError::Invalid("ชื่อ host ใช้กับ TLS ไม่ได้".into());
+    let invalid = || AppError::Invalid(tr!("This host name cannot be used with TLS"));
     match url.host().ok_or_else(invalid)? {
         Host::Domain(name) => ServerName::try_from(name.to_string()).map_err(|_| invalid()),
         Host::Ipv4(ip) => Ok(ServerName::IpAddress(IpAddr::V4(ip).into())),
@@ -150,11 +148,11 @@ impl Recorder {
     }
 
     /// `None` only when the platform accepted the certificate.
-    fn trust_error(&self) -> Option<String> {
+    fn trust_error(&self) -> Option<Message> {
         match self.verdict.get() {
             Some(None) => None,
             Some(Some(error)) => Some(explain(error)),
-            None => Some("server ไม่ได้ส่ง certificate".into()),
+            None => Some(tr!("The server did not send a certificate")),
         }
     }
 }
@@ -195,18 +193,18 @@ impl ServerCertVerifier for Recorder {
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> { self.platform.supported_verify_schemes() }
 }
 
-fn explain(error: &rustls::Error) -> String {
+fn explain(error: &rustls::Error) -> Message {
     use CertificateError as E;
     match error {
         rustls::Error::InvalidCertificate(E::NotValidForName | E::NotValidForNameContext { .. }) => {
-            "ชื่อ host ไม่ตรงกับชื่อใน certificate".into()
+            tr!("The host name does not match the names in the certificate")
         }
-        rustls::Error::InvalidCertificate(E::UnknownIssuer) => "ไม่รู้จัก CA ผู้ออก certificate หรือส่ง intermediate มาไม่ครบ".into(),
-        rustls::Error::InvalidCertificate(E::Expired | E::ExpiredContext { .. }) => "certificate หมดอายุแล้ว".into(),
-        rustls::Error::InvalidCertificate(E::NotValidYet | E::NotValidYetContext { .. }) => "certificate ยังไม่ถึงวันเริ่มใช้".into(),
-        rustls::Error::InvalidCertificate(E::Revoked) => "certificate ถูกเพิกถอนแล้ว".into(),
-        rustls::Error::InvalidCertificate(E::Other(other)) => other.to_string(),
-        other => other.to_string(),
+        rustls::Error::InvalidCertificate(E::UnknownIssuer) => tr!("The issuer of the certificate is unknown, or the intermediate certificate is missing"),
+        rustls::Error::InvalidCertificate(E::Expired | E::ExpiredContext { .. }) => tr!("The certificate has expired"),
+        rustls::Error::InvalidCertificate(E::NotValidYet | E::NotValidYetContext { .. }) => tr!("The certificate is not valid yet"),
+        rustls::Error::InvalidCertificate(E::Revoked) => tr!("The certificate was revoked"),
+        rustls::Error::InvalidCertificate(E::Other(other)) => other.to_string().into(),
+        other => other.to_string().into(),
     }
 }
 
@@ -343,7 +341,7 @@ mod tests {
         assert!(info.cipher_suite.starts_with("TLS_"), "{}", info.cipher_suite);
         assert!(info.supports_tls12 && info.supports_tls13);
         assert!(!info.trusted);
-        assert!(info.trust_error.is_some_and(|e| !e.is_empty()));
+        assert!(info.trust_error.is_some_and(|e| !e.to_string().is_empty()));
         let certificate = info.certificate.unwrap();
         assert_eq!(certificate.sans, ["localhost", "127.0.0.1"]);
         assert_eq!(certificate.not_after.to_rfc3339(), "2099-01-01T00:00:00+00:00");

@@ -36,11 +36,11 @@ pub async fn fetch(
     }
     let reply = net.fetch(SERVICE, ReadRequest::Get { url, headers: headers.clone() }).await?.success(SERVICE)?;
     let issues = reply.json(SERVICE)?;
-    let issues = issues.as_array().ok_or_else(|| AppError::Upstream("Sentry ตอบรายการ issue ในรูปแบบที่ไม่รู้จัก".into()))?;
+    let issues = issues.as_array().ok_or_else(|| AppError::Upstream(tr!("Sentry returned the issue list in an unknown format")))?;
 
     let mut logs = RawLogs::default();
     if reply.headers.get("link").and_then(|l| l.to_str().ok()).is_some_and(has_next_page) {
-        logs.warnings.push(format!("Sentry มี issue มากกว่านี้ แสดงเฉพาะ {ISSUES} รายการที่เกิดบ่อยที่สุด"));
+        logs.warnings.push(tr!("Sentry has more issues. Only the {count} most frequent are shown", count = ISSUES));
     }
     logs.total = issues.iter().map(occurrences).fold(0, u32::saturating_add);
 
@@ -53,14 +53,14 @@ pub async fn fetch(
             let url = api_url(base_url, &["api", "0", "organizations", organization, "issues", id, "events", "latest", ""])?;
             match net.json(SERVICE, ReadRequest::Get { url, headers: headers.clone() }).await {
                 Ok(event) => frames = frames_of(&event),
-                Err(AppError::NotFound(_)) => logs.warnings.push(format!("ไม่พบ event ล่าสุดของ issue {id} จึงไม่มี stack trace")),
+                Err(AppError::NotFound(_)) => logs.warnings.push(tr!("Issue {id} has no latest event, so it has no stack trace", id)),
                 Err(error) => stop_reason = Some(error),
             }
         }
         logs.events.push(event(issue, level, frames));
     }
     if let Some(error) = stop_reason {
-        logs.warnings.push(format!("หยุดดึง stack trace ก่อนครบ: {error}"));
+        logs.warnings.push(tr!("Fetching stack traces stopped early: {error}", error));
     }
     Ok(logs)
 }
@@ -86,7 +86,7 @@ fn level(name: &str) -> Option<LogLevel> {
 }
 
 fn event(issue: &Value, level: LogLevel, frames: Vec<StackFrame>) -> LogEvent {
-    let title = issue["title"].as_str().unwrap_or("(ไม่มีชื่อ)").to_string();
+    let title = issue["title"].as_str().unwrap_or("(untitled)").to_string();
     let mut raw = title.clone();
     if let Some(culprit) = issue["culprit"].as_str().filter(|c| !c.is_empty()) {
         let _ = write!(raw, "\nculprit: {culprit}");

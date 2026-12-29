@@ -34,7 +34,7 @@ const CAPS: Caps = Caps { archive_bytes: 200 << 20, entries: 50_000, unpacked_by
 /// both services need one more request per commit for it.
 pub async fn download(net: &Net, repo: &RemoteRepo, token: Option<&str>, dest: &Path) -> Result<Snapshot> {
     if fs::read_dir(dest)?.next().is_some() {
-        return Err(AppError::Invalid("โฟลเดอร์ปลายทางต้องว่าง".into()));
+        return Err(AppError::Invalid(tr!("The destination folder must be empty")));
     }
     let api = Api::new(net, repo, token)?;
     let reference = match &repo.reference {
@@ -47,7 +47,7 @@ pub async fn download(net: &Net, repo: &RemoteRepo, token: Option<&str>, dest: &
     let dest = dest.to_path_buf();
     tokio::task::spawn_blocking(move || unpack(archive, &dest, &CAPS))
         .await
-        .map_err(|_| AppError::Storage("แตกไฟล์ archive ไม่สำเร็จ".into()))??;
+        .map_err(|_| AppError::Storage(tr!("The archive could not be unpacked")))??;
     Ok(Snapshot { branch: Some(reference), recent_commits })
 }
 
@@ -60,7 +60,7 @@ fn path_parts(name: &str) -> Result<Vec<&str>> {
     if parts.iter().all(is_safe) {
         return Ok(parts);
     }
-    Err(AppError::Invalid(format!("ชื่อ repo หรือ branch ใช้ไม่ได้: {name}")))
+    Err(AppError::Invalid(tr!("This repo or branch name cannot be used: {name}", name)))
 }
 
 /// The differences between the two services.
@@ -79,8 +79,8 @@ impl<'a> Api<'a> {
         let (service, root) = match (repo.source, &parts[..]) {
             (WorkspaceSource::GitHub, [owner, name]) => ("GitHub", vec!["repos", owner, name]),
             (WorkspaceSource::GitLab, [_, _, ..]) => ("GitLab", vec!["api", "v4", "projects", &repo.repo]),
-            (WorkspaceSource::Local, _) => return Err(AppError::Invalid("repo นี้อยู่ในเครื่อง ไม่ต้องดาวน์โหลด".into())),
-            _ => return Err(AppError::Invalid("ระบุ repo ในรูปแบบ owner/name".into())),
+            (WorkspaceSource::Local, _) => return Err(AppError::Invalid(tr!("This repo is on this computer and needs no download"))),
+            _ => return Err(AppError::Invalid(tr!("Give the repo as owner/name"))),
         };
         let headers = token.map_or_else(|| Ok(json_headers()), bearer)?;
         Ok(Self { net, service, base: &repo.base_url, root, headers })
@@ -99,7 +99,7 @@ impl<'a> Api<'a> {
     async fn default_branch(&self) -> Result<String> {
         let repo = self.json(self.url(&[], &[])?).await?;
         let branch = repo["default_branch"].as_str().filter(|b| !b.is_empty());
-        branch.map(Into::into).ok_or_else(|| AppError::NotFound("repo นี้ยังไม่มี branch".into()))
+        branch.map(Into::into).ok_or_else(|| AppError::NotFound(tr!("This repo has no branches yet")))
     }
 
     async fn commits(&self, reference: &str) -> Result<Vec<CommitInfo>> {
@@ -130,7 +130,7 @@ impl<'a> Api<'a> {
             if response.status().is_redirection() {
                 let next = response.headers().get(LOCATION).and_then(|l| url.join(l.to_str().ok()?).ok());
                 let next = next.filter(|next| next.scheme() == url.scheme() || next.scheme() == "https");
-                let next = next.ok_or_else(|| AppError::Upstream(format!("{} redirect ไปยังที่อยู่ที่ใช้ไม่ได้", self.service)))?;
+                let next = next.ok_or_else(|| AppError::Upstream(tr!("{service} redirected to an address that cannot be used", service = self.service)))?;
                 if next.origin() != url.origin() {
                     headers.remove(AUTHORIZATION);
                 }
@@ -144,14 +144,14 @@ impl<'a> Api<'a> {
             while let Some(chunk) = response.chunk().await.map_err(|e| body_error(self.service, &e))? {
                 size += chunk.len() as u64;
                 if size > max_bytes {
-                    return Err(AppError::Invalid(format!("repo ใหญ่เกิน {} MB ให้ clone เองแล้วเปิดเป็นโฟลเดอร์ในเครื่อง", max_bytes >> 20)));
+                    return Err(AppError::Invalid(tr!("The repo is larger than {megabytes} MB. Clone it yourself and open it as a local folder", megabytes = max_bytes >> 20)));
                 }
                 file.write_all(&chunk)?;
             }
             file.rewind()?;
             return Ok(file);
         }
-        Err(AppError::Upstream(format!("{} redirect หลายครั้งเกินไป", self.service)))
+        Err(AppError::Upstream(tr!("{service} redirected too many times", service = self.service)))
     }
 }
 
@@ -169,14 +169,14 @@ fn commit(commit: &Value) -> Option<CommitInfo> {
 }
 
 fn unpack(archive: impl Read, dest: &Path, caps: &Caps) -> Result<()> {
-    let failed = |error: io::Error| AppError::Storage(format!("แตกไฟล์ archive ไม่สำเร็จ: {error}"));
+    let failed = |error: io::Error| AppError::Storage(tr!("The archive could not be unpacked: {error}", error));
     // Skipped entries are read as well, so the whole stream is limited, not only what is written.
     let stream_limit = caps.unpacked_bytes + 4096 * caps.entries as u64;
     let mut tar = tar::Archive::new(GzDecoder::new(archive).take(stream_limit));
     let mut bytes_left = caps.unpacked_bytes;
     for (index, entry) in tar.entries().map_err(failed)?.enumerate() {
         if index >= caps.entries {
-            return Err(AppError::Invalid(format!("repo มีไฟล์มากกว่า {} ไฟล์", caps.entries)));
+            return Err(AppError::Invalid(tr!("The repo has more than {count} files", count = caps.entries)));
         }
         let mut entry = entry.map_err(failed)?;
         let Some(path) = inside(&entry.path().map_err(failed)?) else { continue };
@@ -190,7 +190,7 @@ fn unpack(archive: impl Read, dest: &Path, caps: &Caps) -> Result<()> {
             }
             let written = io::copy(&mut entry.by_ref().take(bytes_left + 1), &mut File::create(&target)?).map_err(failed)?;
             bytes_left = bytes_left.checked_sub(written).ok_or_else(|| {
-                AppError::Invalid(format!("repo แตกไฟล์แล้วใหญ่เกิน {} MB", caps.unpacked_bytes >> 20))
+                AppError::Invalid(tr!("The repo is larger than {megabytes} MB when unpacked", megabytes = caps.unpacked_bytes >> 20))
             })?;
         }
     }

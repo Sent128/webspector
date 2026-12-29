@@ -29,7 +29,7 @@ fn a_tight_budget_keeps_the_first_sections_and_reports_the_rest() {
     assert!(p.user.as_str().contains("<evidence name=\"errors\">"));
     assert!(!p.user.as_str().contains("<evidence name=\"extra\">"));
     assert!(p.estimated_tokens <= 5_000, "{}", p.estimated_tokens);
-    assert!(p.omissions.iter().any(|o| o.contains("extra")), "{:?}", p.omissions);
+    assert!(p.omissions.iter().any(|o| o.to_string().contains("extra")), "{:?}", p.omissions);
 }
 
 #[test]

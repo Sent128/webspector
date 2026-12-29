@@ -14,6 +14,7 @@ use std::path::Path;
 
 use super::workspace;
 use crate::error::{AppError, Result};
+use crate::i18n::Message;
 use crate::types::{Dependency, WorkspaceAnalysis};
 use graph::Graph;
 use rules::Findings;
@@ -33,17 +34,17 @@ impl Source {
 
 /// What the parsers fill in.
 #[derive(Default)]
-struct Report { graph: Graph, findings: Findings, dependencies: Vec<Dependency>, warnings: Vec<String> }
+struct Report { graph: Graph, findings: Findings, dependencies: Vec<Dependency>, warnings: Vec<Message> }
 
 impl Report {
     /// Records why a file was left out and keeps going with the others.
     fn parsed<T>(&mut self, path: &str, result: std::result::Result<T, impl std::fmt::Display>) -> Option<T> {
-        result.map_err(|e| self.warnings.push(format!("{path}: อ่านไม่สำเร็จ: {}", first_line(&e.to_string())))).ok()
+        result.map_err(|e| self.warnings.push(tr!("{path}: could not be read: {reason}", path, reason = first_line(&e.to_string())))).ok()
     }
 }
 
 pub fn analyze(root: &Path) -> Result<WorkspaceAnalysis> {
-    let root = &root.canonicalize().map_err(|_| AppError::NotFound(format!("{}: ไม่พบโฟลเดอร์", root.display())))?;
+    let root = &root.canonicalize().map_err(|_| AppError::NotFound(tr!("{path}: folder not found", path = root.display())))?;
     let project = root.file_name().and_then(|n| n.to_str()).unwrap_or("app");
     let mut report = Report::default();
     let mut sources = Vec::new();
@@ -52,7 +53,7 @@ pub fn analyze(root: &Path) -> Result<WorkspaceAnalysis> {
         let max = if matches!(kind, Kind::NpmLock | Kind::CargoLock) { MAX_LOCKFILE } else { 1 << 20 };
         match workspace::read_up_to(root, &path, max) {
             Ok(text) => sources.push(Source { path, kind, text }),
-            Err(e) => report.warnings.push(e.to_string()),
+            Err(e) => report.warnings.push(e.into_message()),
         }
     }
     let of = |kind: Kind| sources.iter().filter(move |s| s.kind == kind);

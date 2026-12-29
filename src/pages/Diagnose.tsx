@@ -6,6 +6,7 @@ import { useElapsed } from "../hooks/useElapsed";
 import { useResource } from "../hooks/useResource";
 import { type DiagnoseState, type Draft, emptyDraft, type LogPick, missingInput, type SendNotice } from "../lib/diagnose";
 import { formatCount, formatDateTime, formatElapsed } from "../lib/format";
+import { msg, t, tn } from "../lib/i18n";
 import { ipc } from "../lib/ipc";
 import { AGENTS, agentLabel, providerLabel } from "../lib/labels";
 import { readiness } from "../lib/provider";
@@ -16,22 +17,22 @@ export function Diagnose() {
   const { diagnose } = useApp();
   return (
     <>
-      <PageHeader title="วินิจฉัย" lead="แอปเตรียม payload และปิดบังข้อมูลในเครื่องก่อน คุณจะเห็นข้อความทั้งหมดก่อนกดส่งทุกครั้ง" />
+      <PageHeader title={t("Diagnose")} lead={t("The app builds the payload and redacts it on this computer. You see the whole text before every send")} />
       <Steps state={diagnose} />
       <Body state={diagnose} />
     </>
   );
 }
 
-const STEPS = ["เลือกข้อมูล", "ตรวจ payload", "รอผล"];
+const STEPS = [msg("Choose data"), msg("Check the payload"), msg("Wait for the answer")];
 
 function Steps({ state }: { state: DiagnoseState }) {
   const now = { compose: 0, preparing: 0, preview: 1, running: 2, cancelling: 2, done: 2 }[state.step];
   return (
     <ol className="mb-7 flex gap-1">
       {STEPS.map((label, i) => (
-        <li key={label} aria-current={i === now ? "step" : undefined} className={`flex-1 border-t-3 pt-1.5 text-sm ${i <= now ? "border-accent" : "border-line"} ${i === now ? "font-semibold" : "text-ink-3"}`}>
-          <span className="tabular-nums">{i + 1}</span> {label}
+        <li key={i} aria-current={i === now ? "step" : undefined} className={`flex-1 border-t-3 pt-1.5 text-sm ${i <= now ? "border-accent" : "border-line"} ${i === now ? "font-semibold" : "text-ink-3"}`}>
+          <span className="tabular-nums">{i + 1}</span> {t(label)}
         </li>
       ))}
     </ol>
@@ -46,8 +47,8 @@ function Body({ state }: { state: DiagnoseState }) {
     case "preparing":
       return (
         <div className="space-y-4">
-          <Loading label="กำลังรวบรวมข้อมูลและปิดบัง secret ในเครื่อง ยังไม่มีอะไรถูกส่ง" />
-          <Button onClick={() => dispatchDiagnose({ type: "back" })}>กลับไปแก้</Button>
+          <Loading label={t("Collecting data and redacting secrets on this computer. Nothing has been sent")} />
+          <Button onClick={() => dispatchDiagnose({ type: "back" })}>{t("Back to edit")}</Button>
         </div>
       );
     case "preview":
@@ -59,14 +60,14 @@ function Body({ state }: { state: DiagnoseState }) {
       return (
         <Notice
           tone="ok"
-          title={`วินิจฉัยเสร็จใน ${formatElapsed(state.tookMs)} นาที`}
+          title={t("Diagnosis finished in {time} minutes", { time: formatElapsed(state.tookMs) })}
           action={
             <>
               <Button variant="primary" onClick={() => go({ page: "reports", id: state.diagnosisId })}>
-                เปิดรายงาน
+                {t("Open report")}
               </Button>
-              <Button onClick={() => dispatchDiagnose({ type: "back" })}>แก้ข้อมูลแล้ววินิจฉัยอีกครั้ง</Button>
-              <Button onClick={() => dispatchDiagnose({ type: "prefill", draft: { ...emptyDraft, workspaceId: active?.id ?? null } })}>เริ่มใหม่</Button>
+              <Button onClick={() => dispatchDiagnose({ type: "back" })}>{t("Change the data and diagnose again")}</Button>
+              <Button onClick={() => dispatchDiagnose({ type: "prefill", draft: { ...emptyDraft, workspaceId: active?.id ?? null } })}>{t("Start over")}</Button>
             </>
           }
         />
@@ -87,32 +88,32 @@ function Compose({ draft, error }: { draft: Draft; error: ReactNode }) {
       }}
     >
       <fieldset>
-        <legend className="pb-2 text-lg font-semibold">อยากรู้อะไร</legend>
+        <legend className="pb-2 text-lg font-semibold">{t("What do you want to know?")}</legend>
         <div className="grid grid-cols-3 border border-line bg-panel max-[1100px]:grid-cols-1">
           {AGENTS.map((agent) => (
             <label key={agent} className="flex gap-3 border-line p-4 not-last:border-r has-checked:bg-accent-soft max-[1100px]:not-last:border-r-0 max-[1100px]:not-last:border-b">
               <input type="radio" name="agent" className="mt-[3px]" checked={draft.agent === agent} onChange={() => edit({ agent })} />
               <span>
-                <span className="block font-semibold">{agentLabel[agent].name}</span>
-                <span className="block text-sm">{agentLabel[agent].does}</span>
-                <span className="block text-xs text-ink-2">{agentLabel[agent].needs}</span>
+                <span className="block font-semibold">{t(agentLabel[agent].name)}</span>
+                <span className="block text-sm">{t(agentLabel[agent].does)}</span>
+                <span className="block text-xs text-ink-2">{t(agentLabel[agent].needs)}</span>
               </span>
             </label>
           ))}
         </div>
       </fieldset>
 
-      <Loaded from={history} onRetry={reloadHistory} loading="กำลังโหลดประวัติ">
+      <Loaded from={history} onRetry={reloadHistory} loading={t("Loading history")}>
         {(items) => (
-          <Loaded from={workspaces} onRetry={reloadWorkspaces} loading="กำลังโหลด workspace">
+          <Loaded from={workspaces} onRetry={reloadWorkspaces} loading={t("Loading workspaces")}>
             {(list) => (
               <fieldset className="space-y-5">
-                <legend className="pb-2 text-lg font-semibold">ใช้ข้อมูลไหน</legend>
+                <legend className="pb-2 text-lg font-semibold">{t("Which data to use?")}</legend>
                 <div className="grid max-w-4xl grid-cols-2 gap-5">
-                  <Field label="Workspace" hint={list.length === 0 ? "ยังไม่มี เปิดได้ในหน้า Workspace" : "ใช้ค้นโค้ด config และ commit ที่เกี่ยวข้อง"}>
+                  <Field label="Workspace" hint={list.length === 0 ? t("None yet. Open one on the Workspace page") : t("Used to find related code, config and commits")}>
                     {(props) => (
                       <select {...props} className="input" value={draft.workspaceId ?? ""} onChange={(e) => edit({ workspaceId: e.target.value || null })}>
-                        <option value="">ไม่ใช้</option>
+                        <option value="">{t("Not used")}</option>
                         {list.map((w) => (
                           <option key={w.id} value={w.id}>
                             {w.label}
@@ -125,7 +126,7 @@ function Compose({ draft, error }: { draft: Draft; error: ReactNode }) {
                   <ScanSelect scans={items.filter((i) => i.kind === "webScan")} value={draft.scanId} onChange={(scanId) => edit({ scanId })} />
                 </div>
                 <LogSelect batches={items.filter((i) => i.kind === "logs")} draft={draft} onChange={(logs) => edit({ logs })} />
-                <Field label="โน้ตถึง AI" hint="เช่น เริ่มพังหลัง deploy ตอนบ่าย ข้อความนี้ผ่านการปิดบังเหมือนข้อมูลอื่น" className="max-w-4xl">
+                <Field label={t("Note to the AI")} hint={t("Such as: broke after this afternoon's deploy. This text is redacted like other data")} className="max-w-4xl">
                   {(props) => <textarea {...props} className="input" rows={3} value={draft.note} onChange={(e) => edit({ note: e.target.value })} />}
                 </Field>
               </fieldset>
@@ -138,9 +139,9 @@ function Compose({ draft, error }: { draft: Draft; error: ReactNode }) {
       {error}
       <div className="flex flex-wrap items-center gap-4 border-t border-line-strong pt-4">
         <Button type="submit" variant="primary" disabled={missing !== null}>
-          เตรียม payload
+          {t("Build payload")}
         </Button>
-        <p className="text-sm text-ink-2">{missing ?? "ทำในเครื่องนี้ทั้งหมด ยังไม่ส่งอะไรออกไป"}</p>
+        <p className="text-sm text-ink-2">{missing ? t(missing) : t("All on this computer. Nothing is sent yet")}</p>
       </div>
     </form>
   );
@@ -148,10 +149,10 @@ function Compose({ draft, error }: { draft: Draft; error: ReactNode }) {
 
 function ScanSelect({ scans, value, onChange }: { scans: HistoryItem[]; value: string | null; onChange: (id: string | null) => void }) {
   return (
-    <Field label="ผลสแกนเว็บ" hint={scans.length === 0 ? "ยังไม่มี สแกนได้ในหน้าสแกนเว็บ" : undefined}>
+    <Field label={t("Web scan result")} hint={scans.length === 0 ? t("None yet. Scan on the Web scan page") : undefined}>
       {(props) => (
         <select {...props} className="input" value={value ?? ""} onChange={(e) => onChange(e.target.value || null)}>
-          <option value="">ไม่ใช้</option>
+          <option value="">{t("Not used")}</option>
           {scans.map((s) => (
             <option key={s.id} value={s.id}>
               {s.label} · {formatDateTime(s.createdAt)}
@@ -167,7 +168,7 @@ function LogSelect({ batches, draft, onChange }: { batches: HistoryItem[]; draft
   const { go } = useApp();
   if (batches.length === 0) {
     return (
-      <Empty title="ยังไม่มี logs" action={<Button onClick={() => go({ page: "logs" })}>นำ log เข้า</Button>} />
+      <Empty title={t("No logs yet")} action={<Button onClick={() => go({ page: "logs" })}>{t("Import logs")}</Button>} />
     );
   }
   const picksGroups = draft.agent === "bugTriage";
@@ -197,7 +198,7 @@ function LogSelect({ batches, draft, onChange }: { batches: HistoryItem[]; draft
         })}
       </ul>
       {picksGroups && draft.logs.length > 0 && (
-        <p className="pt-1 text-xs text-ink-3 tabular-nums">{chosen === 0 ? "ไม่ได้เจาะจงกลุ่ม แอปจะใช้กลุ่มที่เกิดบ่อยที่สุด" : `ใช้เฉพาะ ${chosen} กลุ่มที่เลือก กลุ่มอื่นจะไม่ถูกส่ง`}</p>
+        <p className="pt-1 text-xs text-ink-3 tabular-nums">{chosen === 0 ? t("No groups chosen. The app uses the most frequent ones") : tn(chosen, "Only the {count} chosen group is sent", "Only the {count} chosen groups are sent")}</p>
       )}
     </fieldset>
   );
@@ -207,7 +208,7 @@ function GroupPicker({ pick, onChange }: { pick: LogPick; onChange: (fingerprint
   const { resource, reload } = useResource(pick.id, () => ipc.getLogs(pick.id));
   return (
     <div className="pb-3 pl-7">
-      <Loaded from={resource} onRetry={reload} loading="กำลังโหลดกลุ่ม error">
+      <Loaded from={resource} onRetry={reload} loading={t("Loading error groups")}>
         {(batch) => (
           <ul className="max-h-56 overflow-y-auto">
             {batch.groups
@@ -242,20 +243,20 @@ function ProviderWarning() {
       return null;
     case "noModel":
       return (
-        <Notice tone="warn" title={`ยังไม่ได้เลือก model ของ ${name}`} action={<Button small onClick={() => go({ page: "settings", section: "ai" })}>เลือก model</Button>}>
-          ต้องเลือกก่อนจึงจะส่งได้
+        <Notice tone="warn" title={t("No model chosen for {provider}", { provider: name })} action={<Button small onClick={() => go({ page: "settings", section: "ai" })}>{t("Choose a model")}</Button>}>
+          {t("A model is needed before you can send")}
         </Notice>
       );
     case "offline":
       return (
-        <Notice tone="warn" title={`${name} ใช้ไม่ได้ในโหมดออฟไลน์`} action={<Button small onClick={() => go({ page: "settings", section: "ai" })}>เปลี่ยน AI</Button>}>
-          ใช้ Ollama ในเครื่อง หรือปิดโหมดออฟไลน์
+        <Notice tone="warn" title={t("{provider} does not work in offline mode", { provider: name })} action={<Button small onClick={() => go({ page: "settings", section: "ai" })}>{t("Change AI")}</Button>}>
+          {t("Use Ollama on this computer, or turn offline mode off")}
         </Notice>
       );
     case "missingKey":
       return (
-        <Notice tone="warn" title={`ยังไม่ได้ใส่ API key ของ ${name}`} action={<Button small onClick={() => go({ page: "settings", section: "secrets" })}>ใส่ key</Button>}>
-          เตรียมและตรวจ payload ได้ แต่จะส่งไม่ได้จนกว่าจะใส่ key
+        <Notice tone="warn" title={t("No API key for {provider}", { provider: name })} action={<Button small onClick={() => go({ page: "settings", section: "secrets" })}>{t("Add a key")}</Button>}>
+          {t("You can build and check the payload, but cannot send it until there is a key")}
         </Notice>
       );
   }
@@ -270,8 +271,8 @@ function Preview({ payload, notice }: { payload: PayloadPreview; notice: SendNot
   return (
     <div className="space-y-5">
       {notice?.kind === "cancelled" && (
-        <Notice tone="warn" title="ยกเลิกแล้ว">
-          แอปหยุดรอคำตอบ แต่ payload อาจไปถึงปลายทางแล้วบางส่วนหรือทั้งหมด
+        <Notice tone="warn" title={t("Cancelled")}>
+          {t("The app stopped waiting for the answer, but some or all of the payload may already have arrived")}
         </Notice>
       )}
       {notice?.kind === "failed" && <ErrorNotice error={notice.error} />}
@@ -279,34 +280,34 @@ function Preview({ payload, notice }: { payload: PayloadPreview; notice: SendNot
       <div className={`flex flex-wrap items-center justify-between gap-5 border-2 px-5 py-4 ${payload.isLocal ? "border-accent bg-accent-soft" : "border-warn-line bg-warn-bg"}`}>
         <div className="min-w-0">
           <p className="text-lg font-semibold">
-            {payload.isLocal ? "Local: ข้อมูลไม่ออกนอกเครื่องหรือเครือข่ายภายใน" : `Cloud: ข้อมูลด้านล่างจะออกจากเครื่องนี้ไปที่ ${providerLabel[payload.provider]}`}
+            {payload.isLocal ? t("Local: the data stays on this computer or the internal network") : t("Cloud: the data below will leave this computer for {provider}", { provider: providerLabel[payload.provider] })}
           </p>
           <p className="text-sm">
-            จะส่งไปที่ <span className="mono font-semibold wrap-anywhere">{payload.destination}</span>
+            {t("It goes to")} <span className="mono font-semibold wrap-anywhere">{payload.destination}</span>
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button onClick={() => dispatchDiagnose({ type: "back" })}>กลับไปแก้</Button>
+          <Button onClick={() => dispatchDiagnose({ type: "back" })}>{t("Back to edit")}</Button>
           <Button variant="primary" onClick={sendDiagnosis}>
-            {payload.isLocal ? "ส่งให้ AI ในเครือข่าย" : "ส่งขึ้น Cloud"}
+            {payload.isLocal ? t("Send to the AI on this network") : t("Send to the cloud")}
           </Button>
         </div>
       </div>
 
       <Facts
         rows={[
-          ["งาน", agentLabel[payload.agent].name],
+          [t("Task"), t(agentLabel[payload.agent].name)],
           ["Model", <span className="mono">{payload.model}</span>],
-          ["ขนาด", `ประมาณ ${formatCount(payload.estimatedTokens)} tokens จากเพดาน ${formatCount(settings.maxPayloadTokens)}`],
-          ["ปิดบังแล้ว", <RedactionCounts counts={payload.redactions} />],
+          [t("Size"), t("About {tokens} tokens of the {limit} limit", { tokens: formatCount(payload.estimatedTokens), limit: formatCount(settings.maxPayloadTokens) })],
+          [t("Redacted"), <RedactionCounts counts={payload.redactions} />],
           [
-            "ตัดออก",
+            t("Left out"),
             payload.omissions.length === 0 ? (
-              "ไม่ได้ตัดอะไรออก"
+              t("Nothing was left out")
             ) : (
               <ul className="list-inside list-disc">
                 {payload.omissions.map((o, i) => (
-                  <li key={i}>{o}</li>
+                  <li key={i}>{t(o)}</li>
                 ))}
               </ul>
             ),
@@ -314,22 +315,22 @@ function Preview({ payload, notice }: { payload: PayloadPreview; notice: SendNot
         ]}
       />
 
-      <section aria-label="ข้อความที่จะส่ง">
+      <section aria-label={t("Text to send")}>
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="flex-1">
             <Choice
-              label="ส่วนของ payload"
+              label={t("Payload parts")}
               value={part}
               onChange={setPart}
               options={[
-                { value: "user", label: `ข้อมูลของคุณ (${formatCount(payload.user.length)} ตัวอักษร)` },
-                { value: "system", label: `คำสั่งระบบ (${formatCount(payload.system.length)} ตัวอักษร)` },
+                { value: "user", label: t("Your data ({count} characters)", { count: formatCount(payload.user.length) }) },
+                { value: "system", label: t("System prompt ({count} characters)", { count: formatCount(payload.system.length) }) },
               ]}
             />
           </div>
           {part === "user" && totalRedactions(payload.redactions) > 0 && <MarkStepper within={text} />}
         </div>
-        <pre ref={text} tabIndex={0} aria-label="ข้อความเต็ม" className="code mt-3 max-h-[60vh] min-h-48 overflow-y-auto border border-line !bg-panel !p-4">
+        <pre ref={text} tabIndex={0} aria-label={t("Full text")} className="code mt-3 max-h-[60vh] min-h-48 overflow-y-auto border border-line !bg-panel !p-4">
           <RedactedText text={payload[part]} />
         </pre>
       </section>
@@ -340,7 +341,7 @@ function Preview({ payload, notice }: { payload: PayloadPreview; notice: SendNot
 /** Walks through the redacted spots, so checking a long payload does not mean reading all of it. */
 function MarkStepper({ within }: { within: RefObject<HTMLPreElement | null> }) {
   const at = useRef(-1);
-  const [label, setLabel] = useState("ดูจุดที่ปิดบัง");
+  const [label, setLabel] = useState(t("Show redactions"));
   const step = (by: 1 | -1) => {
     const marks = within.current?.querySelectorAll("mark") ?? [];
     if (marks.length === 0) return;
@@ -348,16 +349,16 @@ function MarkStepper({ within }: { within: RefObject<HTMLPreElement | null> }) {
     const mark = marks[at.current];
     mark?.scrollIntoView({ block: "center" });
     mark?.focus({ preventScroll: true });
-    setLabel(`${at.current + 1} จาก ${marks.length}`);
+    setLabel(t("{shown} of {total}", { shown: at.current + 1, total: marks.length }));
   };
   return (
-    <div role="group" aria-label="เลื่อนดูจุดที่ปิดบัง" className="flex items-center gap-2 text-xs text-ink-2 tabular-nums">
+    <div role="group" aria-label={t("Step through redactions")} className="flex items-center gap-2 text-xs text-ink-2 tabular-nums">
       <span aria-live="polite">{label}</span>
       <Button small onClick={() => step(-1)}>
-        ก่อนหน้า
+        {t("Previous")}
       </Button>
       <Button small onClick={() => step(1)}>
-        ถัดไป
+        {t("Next")}
       </Button>
     </div>
   );
@@ -370,25 +371,25 @@ function Running({ payload, startedAt, cancelling }: { payload: PayloadPreview; 
     <div className="max-w-2xl space-y-5">
       <div className="flex items-end justify-between gap-6">
         <div>
-          <p className="text-sm text-ink-2">{cancelling ? "กำลังยกเลิก" : "กำลังรอคำตอบ"}</p>
+          <p className="text-sm text-ink-2">{cancelling ? t("Cancelling") : t("Waiting for the answer")}</p>
           <p className="text-2xl font-semibold tabular-nums" role="timer">
             {formatElapsed(elapsed)}
           </p>
         </div>
         <Button variant="danger" busy={cancelling} onClick={cancelDiagnosis}>
-          {cancelling ? "กำลังยกเลิก" : "ยกเลิก"}
+          {cancelling ? t("Cancelling") : t("Cancel")}
         </Button>
       </div>
       <div className="sweep" />
       <Facts
         rows={[
-          ["งาน", agentLabel[payload.agent].name],
-          ["ปลายทาง", <span className="mono">{payload.destination}</span>],
+          [t("Task"), t(agentLabel[payload.agent].name)],
+          [t("Destination"), <span className="mono">{payload.destination}</span>],
           ["Model", <span className="mono">{payload.model}</span>],
-          ["ส่งไป", `ประมาณ ${formatCount(payload.estimatedTokens)} tokens`],
+          [t("Sent"), t("About {tokens} tokens", { tokens: formatCount(payload.estimatedTokens) })],
         ]}
       />
-      <p className="text-sm text-ink-2">model ใหญ่หรือ model ในเครื่องอาจใช้เวลาหลายนาที เปิดหน้าอื่นระหว่างรอได้ งานนี้ยังทำต่อ</p>
+      <p className="text-sm text-ink-2">{t("Large or local models can take minutes. You can open other pages meanwhile. This keeps running")}</p>
     </div>
   );
 }

@@ -6,6 +6,7 @@ import { useAction } from "../hooks/useAction";
 import { useApp } from "../hooks/useApp";
 import { useResource } from "../hooks/useResource";
 import { formatBytes, formatDate, formatDateTime, formatMs, normalizeUrl } from "../lib/format";
+import { t, tn } from "../lib/i18n";
 import { ipc } from "../lib/ipc";
 import type { TimingInfo } from "../types/generated/TimingInfo";
 import type { TlsInfo } from "../types/generated/TlsInfo";
@@ -22,7 +23,7 @@ export function Scan() {
 
   return (
     <>
-      <PageHeader title="สแกนเว็บ" lead="เปิดหน้าเว็บแบบผู้ใช้ทั่วไปไม่กี่ครั้งแล้วอ่านสิ่งที่ server ตอบ ไม่ทดสอบเจาะ ไม่กรอกฟอร์ม และจำกัดความถี่ของ request" />
+      <PageHeader title={t("Web scan")} lead={t("Opens the page a few times like a normal visitor and reads what the server answers. It does not attack, fill in forms or flood the server with requests")} />
       <form
         className="mb-8 flex flex-wrap items-end gap-3"
         onSubmit={(e) => {
@@ -38,18 +39,18 @@ export function Scan() {
           )}
         </Field>
         <Button type="submit" variant="primary" busy={scan.running} disabled={url.trim() === ""}>
-          {scan.running ? "กำลังสแกน" : "สแกน"}
+          {scan.running ? t("Scanning") : t("Scan")}
         </Button>
-        <HistoryPicker kind="webScan" label="ผลก่อนหน้า" value={open.scanId} onPick={(id) => go({ page: "scan", id })} className="w-72" />
+        <HistoryPicker kind="webScan" label={t("Earlier scans")} value={open.scanId} onPick={(id) => go({ page: "scan", id })} className="w-72" />
       </form>
       <div className="space-y-6">
         <ActionError state={scan.state} />
         {scan.running ? (
-          <Loading label={`กำลังสแกน ${url} แอปเว้นจังหวะระหว่าง request จึงใช้เวลาหลายวินาที`} />
+          <Loading label={t("Scanning {url}. The app waits between requests, so this takes several seconds", { url })} />
         ) : open.scanId ? (
           <ScanResult id={open.scanId} />
         ) : (
-          scan.state.status !== "error" && <Empty title="ยังไม่ได้เปิดผลสแกน">ใส่ URL แล้วกดสแกน สแกนเฉพาะเว็บที่คุณมีสิทธิ์ตรวจ</Empty>
+          scan.state.status !== "error" && <Empty title={t("No scan open")}>{t("Enter a URL and press Scan. Only scan sites you are allowed to test")}</Empty>
         )}
       </div>
     </>
@@ -59,7 +60,7 @@ export function Scan() {
 function ScanResult({ id }: { id: string }) {
   const { resource, reload } = useResource(id, () => ipc.getScan(id));
   return (
-    <Loaded from={resource} onRetry={reload} loading="กำลังโหลดผลสแกน">
+    <Loaded from={resource} onRetry={reload} loading={t("Loading the scan")}>
       {({ value }) => <ScanDetail id={id} scan={value} />}
     </Loaded>
   );
@@ -81,52 +82,52 @@ function ScanDetail({ id, scan }: { id: string; scan: WebScan }) {
           <p className="mono text-base font-semibold wrap-anywhere">{scan.finalUrl}</p>
           <p className="text-sm text-ink-2 tabular-nums">
             {answered && `HTTP ${scan.status} · ${scan.httpVersion} · `}
-            {formatDateTime(scan.scannedAt)} · ส่งไป {scan.requestCount} request
+            {tn(scan.requestCount, "{date} · {count} request sent", "{date} · {count} requests sent", { date: formatDateTime(scan.scannedAt) })}
           </p>
         </div>
-        <Button onClick={diagnose}>ให้ AI จัดลำดับความเสี่ยง</Button>
+        <Button onClick={diagnose}>{t("Let AI rank the risks")}</Button>
       </div>
       <div className="grid gap-x-10 min-[1160px]:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div className="min-w-0">
-          <Section title="Findings" meta={`${scan.findings.length} รายการ`}>
-            {scan.findings.length > 0 ? <Findings items={scan.findings} /> : <Empty title="ไม่พบปัญหาจากการตรวจแบบ passive">ผลนี้ไม่ได้แปลว่าไม่มีช่องโหว่ การสแกนดูเฉพาะสิ่งที่ server ตอบกลับมา</Empty>}
+          <Section title="Findings" meta={tn(scan.findings.length, "{count} finding", "{count} findings")}>
+            {scan.findings.length > 0 ? <Findings items={scan.findings} /> : <Empty title={t("No problems found by passive checks")}>{t("This does not mean there are no vulnerabilities. The scan only sees what the server sends back")}</Empty>}
           </Section>
           {answered ? (
-            <Section title="Response headers" meta="ไม่รวม Set-Cookie">
+            <Section title="Response headers" meta={t("Without Set-Cookie")}>
               <Facts className="mono" rows={scan.headers.map((h) => [h.name, h.value])} />
             </Section>
           ) : (
-            <Notice tone="warn" title="ยังไม่ได้ตรวจ headers, cookies, CORS และเวลาตอบสนอง">
-              แอปหยุดหลัง TLS handshake เพราะ certificate ไม่ผ่านการตรวจสอบ แก้ certificate แล้วสแกนใหม่
+            <Notice tone="warn" title={t("Headers, cookies, CORS and response time were not checked")}>
+              {t("The app stopped after the TLS handshake because the certificate failed verification. Fix the certificate, then scan again")}
             </Notice>
           )}
         </div>
         <div className="min-w-0">
-          <Section title="TLS และ certificate">
+          <Section title={t("TLS and certificate")}>
             <Tls tls={scan.tls} />
           </Section>
           {answered && (
             <>
-              <Section title="เวลาตอบสนอง" meta={`${scan.timing.samples.length} ครั้ง · body ${formatBytes(scan.timing.bodyBytes)}`}>
+              <Section title={t("Response time")} meta={tn(scan.timing.samples.length, "{count} sample · body {size}", "{count} samples · body {size}", { size: formatBytes(scan.timing.bodyBytes) })}>
                 <Timing timing={scan.timing} />
               </Section>
-              <Section title="Cookies" meta="แอปไม่เก็บค่าของ cookie">
+              <Section title="Cookies" meta={t("Cookie values are not stored")}>
                 <Cookies scan={scan} />
               </Section>
               <Section title="CORS">
                 <Facts
                   rows={[
-                    ["Allow-Origin", scan.cors.allowOrigin ? <span className="mono">{scan.cors.allowOrigin}</span> : "ไม่ได้ส่ง header นี้"],
-                    ["Credentials", scan.cors.allowCredentials ? "อนุญาต" : "ไม่อนุญาต"],
-                    ["Origin แปลกปลอม", scan.cors.reflectsOrigin ? <Bad>server ตอบรับ origin ที่ส่งไปลองกลับมาทั้งค่า</Bad> : "ไม่ถูกตอบรับกลับมา"],
+                    ["Allow-Origin", scan.cors.allowOrigin ? <span className="mono">{scan.cors.allowOrigin}</span> : t("This header was not sent")],
+                    ["Credentials", scan.cors.allowCredentials ? t("Allowed") : t("Not allowed")],
+                    [t("Foreign origin"), scan.cors.reflectsOrigin ? <Bad>{t("The server accepted and echoed the test origin")}</Bad> : t("Not echoed")],
                   ]}
                 />
               </Section>
             </>
           )}
-          <Section title="Redirects" meta={`${scan.redirects.length} ครั้ง`}>
+          <Section title="Redirects" meta={tn(scan.redirects.length, "{count} redirect", "{count} redirects")}>
             {scan.redirects.length === 0 ? (
-              <p className="text-sm text-ink-2">ไม่มี redirect</p>
+              <p className="text-sm text-ink-2">{t("No redirects")}</p>
             ) : (
               <ol className="space-y-2 text-sm">
                 {scan.redirects.map((r, i) => (
@@ -134,7 +135,7 @@ function ScanDetail({ id, scan }: { id: string; scan: WebScan }) {
                     <span className="font-semibold tabular-nums">{r.status}</span>
                     <span className="mono wrap-anywhere">
                       {r.from}
-                      <span className="block text-ink-3">ไปที่ {r.to}</span>
+                      <span className="block text-ink-3">{t("goes to {to}", { to: r.to })}</span>
                     </span>
                   </li>
                 ))}
@@ -150,23 +151,23 @@ function ScanDetail({ id, scan }: { id: string; scan: WebScan }) {
 const Bad = ({ children }: { children: ReactNode }) => <span className="font-semibold text-high">{children}</span>;
 
 function Tls({ tls }: { tls: TlsInfo | null }) {
-  if (!tls) return <Notice tone="warn" title="เว็บนี้ไม่ได้ใช้ HTTPS">ข้อมูลระหว่างผู้ใช้กับ server ไม่ได้เข้ารหัส</Notice>;
+  if (!tls) return <Notice tone="warn" title={t("This site does not use HTTPS")}>{t("Data between users and the server is not encrypted")}</Notice>;
   const cert = tls.certificate;
   return (
     <div className="space-y-4">
       {!tls.trusted && (
-        <Notice tone="danger" title="Certificate ไม่ผ่านการตรวจสอบ">
-          {tls.trustError}
+        <Notice tone="danger" title={t("The certificate failed verification")}>
+          {tls.trustError && t(tls.trustError)}
         </Notice>
       )}
       <Facts
         rows={[
-          ["ที่ใช้จริง", `${tls.version} · ${tls.cipherSuite}`],
-          ["ALPN", tls.alpn ?? "ไม่ได้ตกลง"],
-          ["TLS 1.3", tls.supportsTls13 ? "รองรับ" : <Bad>ไม่รองรับ</Bad>],
-          ["TLS 1.2", tls.supportsTls12 ? "รองรับ" : "ไม่รองรับ"],
-          ["TLS 1.0 / 1.1", "ไม่ได้ทดสอบ แอปบอกไม่ได้ว่า server ยังเปิดอยู่หรือไม่"],
-          ["เวลาเชื่อมต่อ", `TCP ${formatMs(tls.connectMs)} · handshake ${formatMs(tls.handshakeMs)}`],
+          [t("Negotiated"), `${tls.version} · ${tls.cipherSuite}`],
+          ["ALPN", tls.alpn ?? t("None negotiated")],
+          ["TLS 1.3", tls.supportsTls13 ? t("Supported") : <Bad>{t("Not supported")}</Bad>],
+          ["TLS 1.2", tls.supportsTls12 ? t("Supported") : t("Not supported")],
+          ["TLS 1.0 / 1.1", t("Not tested. The app cannot tell whether the server still allows them")],
+          [t("Connect time"), `TCP ${formatMs(tls.connectMs)} · handshake ${formatMs(tls.handshakeMs)}`],
         ]}
       />
       {cert && (
@@ -174,20 +175,20 @@ function Tls({ tls }: { tls: TlsInfo | null }) {
           className="border-t border-line pt-4"
           rows={[
             [
-              "หมดอายุ",
+              t("Expires"),
               cert.daysUntilExpiry < 0 ? (
-                <Bad>หมดอายุแล้ว {-cert.daysUntilExpiry} วัน</Bad>
+                <Bad>{tn(-cert.daysUntilExpiry, "Expired {count} day ago", "Expired {count} days ago")}</Bad>
               ) : cert.daysUntilExpiry <= 30 ? (
                 <Bad>
-                  อีก {cert.daysUntilExpiry} วัน ({formatDate(cert.notAfter)})
+                  {tn(cert.daysUntilExpiry, "In {count} day ({date})", "In {count} days ({date})", { date: formatDate(cert.notAfter) })}
                 </Bad>
               ) : (
-                `อีก ${cert.daysUntilExpiry} วัน (${formatDate(cert.notAfter)})`
+                tn(cert.daysUntilExpiry, "In {count} day ({date})", "In {count} days ({date})", { date: formatDate(cert.notAfter) })
               ),
             ],
-            ["ออกให้", cert.subject],
-            ["ออกโดย", cert.issuer],
-            ["ครอบคลุม", <span className="mono">{cert.sans.join(", ")}</span>],
+            [t("Issued to"), cert.subject],
+            [t("Issued by"), cert.issuer],
+            [t("Covers"), <span className="mono">{cert.sans.join(", ")}</span>],
             ["Key", `${cert.publicKey} · ${cert.signatureAlgorithm}`],
           ]}
         />
@@ -206,20 +207,25 @@ function Timing({ timing }: { timing: TimingInfo }) {
           <dd className="text-xl font-semibold tabular-nums">{formatMs(timing.medianTtfbMs)}</dd>
         </div>
         <div className="flex flex-col-reverse">
-          <dt className="text-xs text-ink-3">รวมทั้งหน้า (median)</dt>
+          <dt className="text-xs text-ink-3">{t("Whole page (median)")}</dt>
           <dd className="text-xl font-semibold tabular-nums">{formatMs(timing.medianTotalMs)}</dd>
         </div>
       </dl>
       <table className="tbl">
         <thead>
           <tr>
-            <th className="w-10">ครั้งที่</th>
+            <th className="w-10">{t("Run")}</th>
             <th className="num w-20">TTFB</th>
-            <th className="num w-20">รวม</th>
-            <th>
-              <span className="mr-1 inline-block size-2 bg-ink-3" aria-hidden="true" />
-              รอ byte แรก <span className="mr-1 ml-2 inline-block size-2 bg-accent" aria-hidden="true" />
-              รับ body
+            <th className="num w-20">{t("Total")}</th>
+            <th className="!whitespace-normal">
+              <span className="mr-3 inline-block whitespace-nowrap">
+                <span className="mr-1 inline-block size-2 bg-ink-3" aria-hidden="true" />
+                {t("Waiting for the first byte")}
+              </span>
+              <span className="inline-block whitespace-nowrap">
+                <span className="mr-1 inline-block size-2 bg-accent" aria-hidden="true" />
+                {t("Receiving the body")}
+              </span>
             </th>
           </tr>
         </thead>
@@ -244,17 +250,17 @@ function Timing({ timing }: { timing: TimingInfo }) {
 }
 
 function Cookies({ scan }: { scan: WebScan }) {
-  if (scan.cookies.length === 0) return <p className="text-sm text-ink-2">หน้านี้ไม่ได้ตั้ง cookie</p>;
-  const flag = (on: boolean) => (on ? "มี" : <Bad>ไม่มี</Bad>);
+  if (scan.cookies.length === 0) return <p className="text-sm text-ink-2">{t("This page sets no cookies")}</p>;
+  const flag = (on: boolean) => (on ? t("Set") : <Bad>{t("Missing")}</Bad>);
   return (
     <table className="tbl">
       <thead>
         <tr>
-          <th>ชื่อ</th>
+          <th>{t("Name")}</th>
           <th>Secure</th>
           <th>HttpOnly</th>
           <th>SameSite</th>
-          <th>อายุ</th>
+          <th>{t("Lifetime")}</th>
         </tr>
       </thead>
       <tbody>
@@ -263,14 +269,14 @@ function Cookies({ scan }: { scan: WebScan }) {
             <td className="wrap-anywhere">
               <span className="mono">{c.name}</span>
               <span className="block text-xs text-ink-3">
-                {c.domain ?? "เฉพาะ host นี้"}
+                {c.domain ?? t("This host only")}
                 {c.path && c.path !== "/" && ` · ${c.path}`}
               </span>
             </td>
             <td>{flag(c.secure)}</td>
             <td>{flag(c.httpOnly)}</td>
-            <td>{c.sameSite ?? <Bad>ไม่ระบุ</Bad>}</td>
-            <td>{c.persistent ? "ถาวร" : "Session"}</td>
+            <td>{c.sameSite ?? <Bad>{t("Not set")}</Bad>}</td>
+            <td>{c.persistent ? t("Persistent") : "Session"}</td>
           </tr>
         ))}
       </tbody>

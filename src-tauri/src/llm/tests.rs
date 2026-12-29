@@ -91,7 +91,7 @@ async fn a_rejected_key_and_a_redirect_are_reported() {
 #[tokio::test]
 async fn anthropic_refusal_is_reported() {
     let (reply, _) = ask(ProviderKind::Anthropic, sse("refusal"), "x").await;
-    assert!(matches!(reply, Err(AppError::Upstream(m)) if m.contains("ปฏิเสธ")));
+    assert!(matches!(reply, Err(AppError::Upstream(m)) if m.to_string().contains("declined")));
 }
 
 #[tokio::test]

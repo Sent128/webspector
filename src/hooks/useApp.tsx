@@ -1,10 +1,12 @@
 import { createContext, type Dispatch, type ReactNode, use, useEffect, useReducer, useRef, useState } from "react";
 import { type DiagnoseAction, type DiagnoseState, diagnoseReducer, emptyDraft, initialDiagnose, toRequest } from "../lib/diagnose";
+import { localeTag, setLanguage } from "../lib/i18n";
 import { asAppError, ipc } from "../lib/ipc";
 import type { Page, Route, SettingsSection } from "../lib/nav";
 import type { AppError } from "../types/generated/AppError";
 import type { Finding } from "../types/generated/Finding";
 import type { HistoryItem } from "../types/generated/HistoryItem";
+import type { Language } from "../types/generated/Language";
 import type { SecretStatus } from "../types/generated/SecretStatus";
 import type { Settings } from "../types/generated/Settings";
 import type { WorkspaceInfo } from "../types/generated/WorkspaceInfo";
@@ -26,6 +28,8 @@ interface App {
 
   settings: Settings;
   saveSettings: (next: Settings) => Promise<Settings>;
+  /** Applies at once, without the save button in settings. */
+  changeLanguage: (language: Language) => Promise<void>;
   secrets: Resource<SecretStatus[]>;
   reloadSecrets: () => void;
 
@@ -67,6 +71,7 @@ export function AppProvider({ initialSettings, children }: { initialSettings: Se
   const [page, setPage] = useState<Page>("dashboard");
   const [open, setOpen] = useState<Open>({ scanId: null, logsId: null, reportId: null, settingsSection: "ai" });
   const [settings, setSettings] = useState(initialSettings);
+  setLanguage(settings.language);
   const [activeId, setActive] = useState<string | null>(null);
   const [jobs, setJobs] = useState<Record<string, Job>>({});
   const [diagnose, dispatchDiagnose] = useReducer(diagnoseReducer, initialDiagnose);
@@ -79,6 +84,9 @@ export function AppProvider({ initialSettings, children }: { initialSettings: Se
     pageNow.current = page;
   }, [page]);
   const ticket = useRef(0);
+  useEffect(() => {
+    document.documentElement.lang = localeTag();
+  }, [settings.language]);
 
   const show = (route: Route) => {
     if (route.page === "scan" && route.id !== undefined) setOpen((o) => ({ ...o, scanId: route.id ?? null }));
@@ -106,6 +114,10 @@ export function AppProvider({ initialSettings, children }: { initialSettings: Se
     setSettings(saved);
     dispatchDiagnose({ type: "settingsChanged" });
     return saved;
+  };
+
+  const changeLanguage = async (language: Language) => {
+    await saveSettings({ ...settings, language });
   };
 
   const deleteHistory = async (id: string) => {
@@ -180,6 +192,7 @@ export function AppProvider({ initialSettings, children }: { initialSettings: Se
         show,
         settings,
         saveSettings,
+        changeLanguage,
         secrets: secrets.resource,
         reloadSecrets: secrets.reload,
         history: history.resource,

@@ -1,3 +1,5 @@
+import { type Label, msg } from "./i18n";
+
 export type SettingsSection = "ai" | "privacy" | "connectors" | "secrets";
 
 export type Route =
@@ -11,12 +13,12 @@ export type Route =
 
 export type Page = Route["page"];
 
-export const PAGES: { page: Page; label: string }[] = [
-  { page: "dashboard", label: "ภาพรวม" },
-  { page: "scan", label: "สแกนเว็บ" },
+export const PAGES: { page: Page; label: Label }[] = [
+  { page: "dashboard", label: msg("Overview") },
+  { page: "scan", label: msg("Web scan") },
   { page: "logs", label: "Logs" },
   { page: "workspace", label: "Workspace" },
-  { page: "diagnose", label: "วินิจฉัย" },
-  { page: "reports", label: "รายงาน" },
-  { page: "settings", label: "ตั้งค่า" },
+  { page: "diagnose", label: msg("Diagnose") },
+  { page: "reports", label: msg("Reports") },
+  { page: "settings", label: msg("Settings") },
 ];

@@ -114,7 +114,7 @@ fn long_diffs_are_cut_and_say_so() {
     let found = commits_touching(dir.path(), &["a.txt".into()], 1).unwrap();
     let diff = &found[0].1;
     assert!(diff.lines().count() <= MAX_DIFF_LINES + 1);
-    assert!(diff.ends_with("บรรทัด)\n"));
+    assert!(diff.ends_with("diff lines cut)\n"));
 }
 
 #[test]

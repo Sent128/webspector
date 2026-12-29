@@ -77,7 +77,7 @@ fn parse<'a>(sources: impl Iterator<Item = &'a Source>, report: &mut Report) -> 
         }
     }
     for (dir, count) in helm {
-        report.warnings.push(format!("{dir}: ข้าม Helm template {count} ไฟล์ (รัน helm template แล้วเปิดผลลัพธ์แทน)"));
+        report.warnings.push(tr!("{dir}: skipped {count} Helm template files (run helm template and open the result instead)", dir, count));
     }
     objects
 }

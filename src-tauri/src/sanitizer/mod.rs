@@ -55,7 +55,7 @@ impl Sanitizer {
             .map(|r| {
                 Regex::new(&r.pattern)
                     .map(|re| Rule::new(RedactionKind::Custom, re, |_| true))
-                    .map_err(|e| AppError::Invalid(format!("กฎ \"{}\" ใช้ไม่ได้: {e}", r.name)))
+                    .map_err(|e| AppError::Invalid(tr!("The rule \"{name}\" cannot be used: {error}", name = r.name, error = e)))
             })
             .collect::<Result<_>>()?;
         Ok(Self { custom })

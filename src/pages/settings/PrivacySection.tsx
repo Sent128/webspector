@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { RedactedText, RedactionCounts } from "../../components/Redaction";
 import { Button, Field, Section } from "../../components/ui";
+import { t } from "../../lib/i18n";
 import { asAppError, ipc } from "../../lib/ipc";
 import type { AppError } from "../../types/generated/AppError";
 import type { CustomRule } from "../../types/generated/CustomRule";
@@ -13,34 +14,34 @@ export function PrivacySection({ draft, edit }: SectionProps) {
   return (
     <div className="grid gap-x-12 min-[1160px]:grid-cols-2">
       <div>
-        <Section title="โหมดออฟไลน์">
+        <Section title={t("Offline mode")}>
           <label className="flex items-start gap-3">
             <input type="checkbox" role="switch" className="mt-[3px]" checked={draft.offline} onChange={(e) => edit({ offline: e.target.checked })} />
             <span>
-              <span className="block font-medium">บล็อกทุกการเชื่อมต่อที่ออกนอกเครือข่ายภายใน</span>
-              <span className="block text-sm text-ink-2">import ไฟล์ log, เปิดโฟลเดอร์, ปิดบังข้อมูล และวินิจฉัยผ่าน Ollama ยังใช้ได้ ส่วนสแกนเว็บ, OSV.dev, connector บน cloud และ AI บน cloud จะถูกปฏิเสธ</span>
+              <span className="block font-medium">{t("Block every connection that leaves the internal network")}</span>
+              <span className="block text-sm text-ink-2">{t("Importing log files, opening folders, redaction and diagnosis with Ollama still work. Web scans, OSV.dev, cloud connectors and cloud AI are refused")}</span>
             </span>
           </label>
         </Section>
         <Section
-          title="กฎปิดบังเพิ่มเติม"
+          title={t("Extra redaction rules")}
           actions={
             <Button small onClick={() => edit({ customRules: [...rules, { name: "", pattern: "" }] })}>
-              เพิ่มกฎ
+              {t("Add a rule")}
             </Button>
           }
         >
-          <p className="pb-3 text-sm text-ink-2">กฎในตัวแอปปิดบัง API key, JWT, private key, connection string, อีเมล, เบอร์โทร, IP ภายใน และเลขบัตรอยู่แล้ว เพิ่ม regex สำหรับข้อมูลเฉพาะขององค์กร เช่น รหัสลูกค้า</p>
+          <p className="pb-3 text-sm text-ink-2">{t("The app already redacts API keys, JWTs, private keys, connection strings, emails, phone numbers, internal IPs, and card and ID numbers. Add a regex for data specific to your company, such as customer numbers")}</p>
           {rules.length > 0 && (
             <ul className="space-y-3">
               {rules.map((rule, i) => (
                 <li key={i} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto] items-end gap-2">
-                  <Field label="ชื่อ">{(props) => <input {...props} className="input" value={rule.name} onChange={(e) => setRule(i, { name: e.target.value })} />}</Field>
+                  <Field label={t("Name")}>{(props) => <input {...props} className="input" value={rule.name} onChange={(e) => setRule(i, { name: e.target.value })} />}</Field>
                   <Field label="Regex">
                     {(props) => <input {...props} className="input mono" value={rule.pattern} onChange={(e) => setRule(i, { pattern: e.target.value })} placeholder="CUST-\d{6}" spellCheck={false} autoCapitalize="off" />}
                   </Field>
-                  <Button variant="quiet" aria-label={`ลบกฎ ${rule.name}`} onClick={() => edit({ customRules: rules.filter((_, j) => j !== i) })}>
-                    ลบ
+                  <Button variant="quiet" aria-label={t("Delete rule {name}", { name: rule.name })} onClick={() => edit({ customRules: rules.filter((_, j) => j !== i) })}>
+                    {t("Delete")}
                   </Button>
                 </li>
               ))}
@@ -48,7 +49,7 @@ export function PrivacySection({ draft, edit }: SectionProps) {
           )}
         </Section>
       </div>
-      <Section title="ลองกฎ" meta="ทำในเครื่องนี้ ไม่บันทึก">
+      <Section title={t("Try the rules")} meta={t("On this computer. Nothing is saved")}>
         <Tester rules={rules} />
       </Section>
     </div>
@@ -76,13 +77,13 @@ function Tester({ rules }: { rules: CustomRule[] }) {
 
   return (
     <div className="space-y-4">
-      <Field label="ข้อความตัวอย่าง">{(props) => <textarea {...props} className="input mono" rows={6} value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} />}</Field>
+      <Field label={t("Sample text")}>{(props) => <textarea {...props} className="input mono" rows={6} value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} />}</Field>
       <div aria-live="polite">
-        <h3 className="pb-1 text-sm font-medium">สิ่งที่ AI จะเห็น</h3>
+        <h3 className="pb-1 text-sm font-medium">{t("What AI will see")}</h3>
         {result === null ? (
-          <p className="text-sm text-ink-2">กำลังตรวจ</p>
+          <p className="text-sm text-ink-2">{t("Checking")}</p>
         ) : "kind" in result ? (
-          <p className="mono text-critical wrap-anywhere">{result.message}</p>
+          <p className="mono text-critical wrap-anywhere">{t(result.message)}</p>
         ) : (
           <>
             <pre className="code">

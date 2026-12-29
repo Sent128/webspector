@@ -23,6 +23,7 @@ import type { TokenCheck } from "../types/generated/TokenCheck";
 import type { WebScan } from "../types/generated/WebScan";
 import type { WorkspaceAnalysis } from "../types/generated/WorkspaceAnalysis";
 import type { WorkspaceInfo } from "../types/generated/WorkspaceInfo";
+import { msg } from "./i18n";
 
 export const ipc = {
   getSettings: () => invoke<Settings>("get_settings"),
@@ -77,5 +78,5 @@ export const ipc = {
 
 export function asAppError(error: unknown): AppError {
   if (typeof error === "object" && error !== null && "kind" in error && "message" in error) return error as AppError;
-  return { kind: "upstream", message: String(error) };
+  return { kind: "upstream", message: msg(String(error)) };
 }

@@ -13,7 +13,7 @@ use crate::types::{EventKind, LogEvent, LogLevel, RawLogs, ServiceDependency};
 pub fn parse(document: &Value) -> Result<RawLogs> {
     let root = document.get("result").unwrap_or(document);
     if ["resourceSpans", "resourceLogs", "resourceMetrics"].iter().all(|key| root.get(*key).is_none()) {
-        return Err(AppError::Invalid("ไม่พบ resourceSpans, resourceLogs หรือ resourceMetrics ไฟล์นี้ไม่ใช่ OTLP JSON".into()));
+        return Err(AppError::Invalid(tr!("No resourceSpans, resourceLogs or resourceMetrics found. This file is not OTLP JSON")));
     }
     let mut logs = RawLogs::default();
     let mut spans = Vec::new();
@@ -59,8 +59,8 @@ fn read_metrics(root: &Value, logs: &mut RawLogs) {
                 let mut name: Vec<String> = service.iter().cloned().collect();
                 name.push(metric["name"].as_str().unwrap_or("metric").into());
                 if !labels.is_empty() { name.push(format!("{{{}}}", labels.join(", "))); }
-                if average { name.push("(ค่าเฉลี่ย)".into()); }
-                if running_total { name.push("(ค่าสะสม)".into()); }
+                if average { name.push("(average)".into()); }
+                if running_total { name.push("(running total)".into()); }
                 let unit = metric["unit"].as_str().unwrap_or_default().to_string();
                 series.entry((name.join(" "), unit)).or_default().push((at, value));
             }
@@ -136,7 +136,7 @@ fn log_event(record: &Value, service: Option<String>) -> Option<LogEvent> {
         _ => return None,
     };
     let body = text(&record["body"]).filter(|b| !b.is_empty());
-    let message = body.or_else(|| exception_message(record)).unwrap_or_else(|| "(ไม่มีข้อความ)".into());
+    let message = body.or_else(|| exception_message(record)).unwrap_or_else(|| "(no message)".into());
     let time = nanos(&record["timeUnixNano"]).or_else(|| nanos(&record["observedTimeUnixNano"]));
     Some(LogEvent {
         kind: if server_error.is_some() { EventKind::HttpServerError } else { EventKind::Error },
@@ -302,8 +302,8 @@ mod tests {
         let logs = parse(&document).unwrap();
         let found: Vec<_> = logs.metrics.iter().map(|m| (m.name.as_str(), m.unit.as_deref(), m.samples, m.max)).collect();
         assert_eq!(found, [
-            ("web http.duration {route=/a} (ค่าเฉลี่ย)", Some("ms"), 1, 125.0),
-            ("web http.requests {route=/a} (ค่าสะสม)", None, 2, 25.0),
+            ("web http.duration {route=/a} (average)", Some("ms"), 1, 125.0),
+            ("web http.requests {route=/a} (running total)", None, 2, 25.0),
             ("web queue.size {route=/a}", Some("1"), 2, 7.0),
             ("web queue.size {route=/b}", Some("1"), 1, 1.5),
         ]);

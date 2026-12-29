@@ -70,7 +70,7 @@ pub fn delete_history(app: AppState, id: String) -> Result<()> { app.delete_hist
 pub fn export_diagnosis(app: AppState, id: String, format: ExportFormat, path: String) -> Result<()> { app.export_diagnosis(&id, format, Path::new(&path)) }
 #[tauri::command]
 pub fn print_page<R: tauri::Runtime>(window: tauri::WebviewWindow<R>) -> Result<()> {
-    window.print().map_err(|e| AppError::Invalid(format!("เปิดหน้าต่างพิมพ์ไม่ได้: {e}")))
+    window.print().map_err(|e| AppError::Invalid(tr!("Could not open the print dialog: {error}", error = e)))
 }
 
 /// The only commands the window can reach.

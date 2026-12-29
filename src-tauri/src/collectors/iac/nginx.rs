@@ -34,7 +34,7 @@ pub fn read<'a>(sources: impl Iterator<Item = &'a Source>, owners: &Owners, repo
         walk(directives, &mut |d| {
             let first = d.args.first().map_or("", String::as_str);
             let is_on = first == "on";
-            let place = format!("บรรทัด {}", d.line);
+            let place = format!("line {}", d.line);
             let path = &source.path;
             match d.name.as_str() {
                 "ssl_protocols" if d.args.iter().any(|a| matches!(a.as_str(), "SSLv2" | "SSLv3" | "TLSv1" | "TLSv1.1")) => {
@@ -106,7 +106,7 @@ fn parse(text: &str) -> Result<Vec<Directive>, String> {
 }
 
 fn block(lexer: &mut Lexer, depth: usize) -> Result<Vec<Directive>, String> {
-    if depth > 32 { return Err(format!("บรรทัด {}: block ซ้อนกันลึกเกินไป", lexer.line)); }
+    if depth > 32 { return Err(format!("line {}: blocks are nested too deeply", lexer.line)); }
     let mut directives = Vec::new();
     let mut words: Vec<String> = Vec::new();
     let mut line = lexer.line;
@@ -130,8 +130,8 @@ fn block(lexer: &mut Lexer, depth: usize) -> Result<Vec<Directive>, String> {
             }
             Token::Close if depth > 0 && words.is_empty() => return Ok(directives),
             Token::Eof if depth == 0 && words.is_empty() => return Ok(directives),
-            Token::Close => return Err(format!("บรรทัด {}: มี }} เกินมา หรือขาด ;", lexer.line)),
-            Token::Eof => return Err(format!("บรรทัด {}: ไฟล์จบก่อนปิด block หรือขาด ;", lexer.line)),
+            Token::Close => return Err(format!("line {}: unexpected }} or missing ;", lexer.line)),
+            Token::Eof => return Err(format!("line {}: the file ends inside a block, or a ; is missing", lexer.line)),
         }
     }
 }
@@ -173,7 +173,7 @@ impl Lexer<'_> {
                 c => word.push(c),
             }
         }
-        Err(format!("บรรทัด {line}: เครื่องหมายคำพูดไม่ปิด"))
+        Err(format!("line {line}: unclosed quote"))
     }
 
     /// Braces belong to the word in `${name}` and in a regex such as `\d{4}`.
@@ -200,7 +200,7 @@ impl Lexer<'_> {
                 Some('{') => depth += 1,
                 Some('}') => depth -= 1,
                 Some(_) => {}
-                None => return Err(format!("บรรทัด {}: Lua block ไม่ปิด", self.line)),
+                None => return Err(format!("line {}: unclosed Lua block", self.line)),
             }
         }
         Ok(())

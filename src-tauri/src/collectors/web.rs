@@ -11,6 +11,7 @@ use reqwest::{StatusCode, Version};
 use url::Url;
 
 use crate::error::{AppError, Result};
+use crate::i18n::Message;
 use crate::net::{Net, ReadRequest, SentAt, body_error, leads_inside, parse_url};
 use crate::types::{CookieInfo, CorsInfo, Finding, FindingCategory, Redirect, Severity, TimingInfo, TimingSample, WebScan};
 use parse::{mask_url, storable_headers, text};
@@ -82,15 +83,15 @@ pub async fn scan(net: &Net, url: &str) -> Result<WebScan> {
                         }
                         continue;
                     }
-                    format!("ปลายทางตอบ HTTP {} แทน {}", page.status.as_u16(), first.status.as_u16())
+                    tr!("the server answered HTTP {status} instead of {expected}", status = page.status.as_u16(), expected = first.status.as_u16())
                 }
                 Err(error) => {
                     // A request that failed on the way may still have reached the server.
                     request_count += u32::from(matches!(error, AppError::Network(_)));
-                    error.to_string()
+                    error.into_message()
                 }
             };
-            findings.push(incomplete(samples.len(), &failure));
+            findings.push(incomplete(samples.len(), failure));
             break;
         }
         findings.extend(rules::headers(&first.headers, tls.is_some()));
@@ -193,31 +194,31 @@ fn cors_of(headers: &HeaderMap) -> CorsInfo {
 
 fn notable_status(page: &Page) -> Option<Finding> {
     let code = page.status.as_u16();
-    let info = |rule, title, detail: String| Some(finding(rule, Severity::Info, FindingCategory::Config, title, detail, None, ""));
+    let info = |rule, title, detail| Some(finding(rule, Severity::Info, FindingCategory::Config, title, detail, None, None));
     match code {
         400.. => info(
             "web.status.error",
-            "ผลตรวจมาจากหน้า error",
-            format!("ปลายทางตอบ HTTP {code} header ที่เห็นอาจเป็นของ WAF หรือหน้า error ไม่ใช่ของแอป"),
+            tr!("The results come from an error page"),
+            tr!("The server answered HTTP {code}. The headers may belong to a WAF or an error page, not to the app", code),
         ),
         301..=308 if page.headers.contains_key(LOCATION) => info(
             "web.redirects.unfinished",
-            "ยังไปไม่ถึงหน้าสุดท้าย",
-            format!("แอปตาม redirect ไม่เกิน {MAX_REDIRECTS} ครั้ง และเฉพาะ http กับ https ผลตรวจจึงเป็นของ response ที่ยัง redirect อยู่"),
+            tr!("The final page was not reached"),
+            tr!("The app follows at most {count} redirects, and only over http and https, so the results describe a response that still redirects", count = MAX_REDIRECTS),
         ),
         _ => None,
     }
 }
 
-fn incomplete(collected: usize, reason: &str) -> Finding {
+fn incomplete(collected: usize, reason: Message) -> Finding {
     finding(
         "performance.samples.incomplete",
         Severity::Info,
         FindingCategory::Performance,
-        "เก็บตัวอย่างได้ไม่ครบ",
-        format!("ได้ {collected} จาก 3 ครั้ง ค่าเวลาจึงแม่นยำน้อยลง และยังไม่ได้ทดสอบว่า CORS ตอบกลับ Origin แปลกปลอมหรือไม่: {reason}"),
+        tr!("Not all samples were collected"),
+        tr!("{collected} of 3 were collected, so the timings are less accurate, and CORS was not tested with a foreign Origin: {reason}", collected, reason),
         None,
-        "",
+        None,
     )
 }
 
@@ -226,10 +227,10 @@ fn version_untested(version: &str) -> Finding {
         "tls.version.untested",
         Severity::Info,
         FindingCategory::Tls,
-        "ทดสอบเวอร์ชัน TLS ได้ไม่ครบ",
-        format!("เชื่อมต่อเพื่อทดสอบ {version} ไม่สำเร็จ จึงยังบอกไม่ได้ว่า server รองรับหรือไม่"),
+        tr!("Not every TLS version could be tested"),
+        tr!("The connection to test {version} failed, so it is unknown whether the server supports it", version),
         None,
-        "",
+        None,
     )
 }
 

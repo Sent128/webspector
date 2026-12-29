@@ -7,6 +7,7 @@ use url::Url;
 
 use super::metrics;
 use crate::error::{AppError, Result};
+use crate::i18n::Message;
 use crate::net::{Net, ReadRequest, api_url, bearer};
 use crate::types::{EventKind, LogEvent, LogLevel, MetricSeries, RawLogs};
 
@@ -16,14 +17,14 @@ const MAX_PAGES: usize = 3;
 
 pub async fn fetch(net: &Net, site: &str, query: &str, metric_query: Option<&str>, token: &str, hours: u32) -> Result<RawLogs> {
     if !site.contains('.') || !site.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-') {
-        return Err(AppError::Invalid("Datadog site ต้องเป็นชื่อ host เช่น datadoghq.com หรือ us3.datadoghq.com".into()));
+        return Err(AppError::Invalid(tr!("The Datadog site must be a host name such as datadoghq.com or us3.datadoghq.com")));
     }
     let base = format!("https://api.{site}");
     let mut logs = search(net, api_url(&base, &["api", "v2", "logs", "events", "search"])?, query, token, hours).await?;
     if let Some(query) = metric_query.filter(|q| !q.trim().is_empty()) {
         match timeseries(net, api_url(&base, &["api", "v1", "query"])?, query, token, hours).await {
             Ok(found) => logs.metrics = found,
-            Err(error) => logs.warnings.push(format!("ดึง metric จาก Datadog ไม่ได้: {error}")),
+            Err(error) => logs.warnings.push(tr!("Could not fetch metrics from Datadog: {error}", error)),
         }
         metrics::limit(&mut logs.metrics, &mut logs.warnings);
     }
@@ -38,7 +39,7 @@ async fn timeseries(net: &Net, mut url: Url, query: &str, token: &str, hours: u3
         .append_pair("query", query.trim());
     let reply = net.json(SERVICE, ReadRequest::Get { url, headers: bearer(token)? }).await?;
     if let Some(error) = reply["error"].as_str().filter(|e| !e.is_empty()) {
-        return Err(AppError::Upstream(format!("Datadog: {error}")));
+        return Err(AppError::Upstream(format!("Datadog: {error}").into()));
     }
     Ok(reply["series"].as_array().into_iter().flatten().filter_map(|series| {
         let points = series["pointlist"].as_array()?.iter()
@@ -66,7 +67,7 @@ async fn search(net: &Net, url: Url, query: &str, token: &str, hours: u32) -> Re
         let request = ReadRequest::Query { url: url.clone(), headers: headers.clone(), body: body.to_string().into_bytes() };
         let reply = match net.json(SERVICE, request).await {
             Err(error) if page > 1 => {
-                logs.warnings.push(format!("ดึง log จาก Datadog ได้แค่ {} หน้า: {error}", page - 1));
+                logs.warnings.push(tr!("Only {pages} pages of logs were fetched from Datadog: {error}", pages = page - 1, error));
                 break;
             }
             reply => reply?,
@@ -75,8 +76,8 @@ async fn search(net: &Net, url: Url, query: &str, token: &str, hours: u32) -> Re
         logs.total += found.len() as u32;
         logs.events.extend(found.iter().map(|log| event(&log["attributes"])));
         for warning in reply["meta"]["warnings"].as_array().into_iter().flatten() {
-            let text = warning["detail"].as_str().or_else(|| warning["title"].as_str()).unwrap_or("ไม่ทราบสาเหตุ");
-            let text = format!("Datadog: {text}");
+            let text = warning["detail"].as_str().or_else(|| warning["title"].as_str()).unwrap_or("unknown reason");
+            let text = Message::from(format!("Datadog: {text}"));
             // Every page repeats the same warnings.
             if !logs.warnings.contains(&text) {
                 logs.warnings.push(text);
@@ -84,7 +85,7 @@ async fn search(net: &Net, url: Url, query: &str, token: &str, hours: u32) -> Re
         }
         let Some(after) = reply["meta"]["page"]["after"].as_str() else { break };
         if page == MAX_PAGES {
-            logs.warnings.push(format!("Datadog มี log มากกว่านี้ ดึงมาเฉพาะ {} รายการล่าสุด", logs.total));
+            logs.warnings.push(tr!("Datadog has more logs. Only the latest {count} entries were fetched", count = logs.total));
         }
         body["page"]["cursor"] = after.into();
     }
@@ -99,7 +100,7 @@ fn event(log: &Value) -> LogEvent {
         (Some(kind), Some(message)) => Some(format!("{kind}: {message}")),
         (kind, message) => message.or(kind),
     };
-    let message = text(&log["message"]).or(error_text).unwrap_or_else(|| "(ไม่มีข้อความ)".into());
+    let message = text(&log["message"]).or(error_text).unwrap_or_else(|| "(no message)".into());
     // The stack stays in `raw`, where the log parser reads its frames.
     let raw = match text(&error["stack"]) {
         Some(stack) if !message.contains(&stack) => format!("{message}\n{stack}"),
@@ -171,7 +172,7 @@ mod tests {
                 let page = body["page"]["cursor"].as_str().map_or(1, |c| c.parse::<u32>().unwrap());
                 ResponseTemplate::new(200).set_body_json(json!({
                     "data": [log(&format!("page {page}"), "error", json!({}))],
-                    "meta": { "page": { "after": (page + 1).to_string() }, "warnings": [{ "code": "x", "detail": "index ถูกปิด" }] }
+                    "meta": { "page": { "after": (page + 1).to_string() }, "warnings": [{ "code": "x", "detail": "index disabled" }] }
                 }))
             })
             .mount(&server)
