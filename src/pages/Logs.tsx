@@ -1,0 +1,207 @@
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { useMemo, useState } from "react";
+import { HistoryPicker } from "../components/HistoryPicker";
+import { LogGroups } from "../components/LogGroups";
+import { RedactionCounts } from "../components/Redaction";
+import { ActionError, Button, Empty, Facts, Field, Loaded, Loading, Notice, PageHeader, Section } from "../components/ui";
+import { useAction } from "../hooks/useAction";
+import { useApp } from "../hooks/useApp";
+import { useResource } from "../hooks/useResource";
+import { isBusy } from "../lib/diagnose";
+import { formatCount, formatDateTime } from "../lib/format";
+import { ipc } from "../lib/ipc";
+import { connectorLabel, logSourceLabel } from "../lib/labels";
+import type { LogBatch } from "../types/generated/LogBatch";
+
+const HOURS = [
+  { value: 1, label: "1 ชั่วโมงล่าสุด" },
+  { value: 6, label: "6 ชั่วโมงล่าสุด" },
+  { value: 24, label: "24 ชั่วโมงล่าสุด" },
+  { value: 72, label: "3 วันล่าสุด" },
+  { value: 168, label: "7 วันล่าสุด" },
+];
+
+export function Logs() {
+  const { open, go, show, reloadHistory, settings } = useApp();
+  const [connector, setConnector] = useState(0);
+  const [hours, setHours] = useState(24);
+
+  const loaded = (batch: LogBatch) => {
+    reloadHistory();
+    show({ page: "logs", id: batch.id });
+  };
+  const load = useAction(async (from: "file" | "connector") => {
+    if (from === "file") {
+      const path = await openDialog({ title: "เลือกไฟล์ log", multiple: false, directory: false, filters: [{ name: "Log", extensions: ["log", "txt", "json", "jsonl"] }] });
+      if (path) loaded(await ipc.importLogFile(path));
+      return;
+    }
+    const chosen = settings.connectors[connector];
+    if (chosen) loaded(await ipc.fetchLogs(chosen, hours));
+  });
+
+  return (
+    <>
+      <PageHeader title="Logs" lead="เก็บเฉพาะ WARN ขึ้นไป, HTTP 5xx และ slow query รวม error ที่ซ้ำกันเป็นกลุ่ม และปิดบัง secret กับข้อมูลส่วนตัวก่อนบันทึกในเครื่อง" />
+      <div className="mb-8 flex flex-wrap items-end gap-x-3 gap-y-4">
+        <Button variant="primary" busy={load.running} onClick={() => load.start("file")}>
+          Import ไฟล์
+        </Button>
+        {settings.connectors.length > 0 ? (
+          <>
+            <Field label="ดึงจาก connector" className="ml-3 w-64">
+              {(props) => (
+                <select {...props} className="input" value={connector} onChange={(e) => setConnector(Number(e.target.value))}>
+                  {settings.connectors.map((c, i) => (
+                    <option key={i} value={i}>
+                      {connectorLabel(c)}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+            <Field label="ช่วงเวลา" className="w-40">
+              {(props) => (
+                <select {...props} className="input" value={hours} onChange={(e) => setHours(Number(e.target.value))}>
+                  {HOURS.map((h) => (
+                    <option key={h.value} value={h.value}>
+                      {h.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+            <Button busy={load.running} disabled={!settings.connectors[connector]} onClick={() => load.start("connector")}>
+              ดึง logs
+            </Button>
+          </>
+        ) : (
+          <Button onClick={() => go({ page: "settings", section: "connectors" })}>เพิ่ม connector เพื่อดึงจาก Sentry, Datadog, CloudWatch, Jaeger</Button>
+        )}
+        <HistoryPicker kind="logs" label="ชุดก่อนหน้า" value={open.logsId} onPick={(id) => go({ page: "logs", id })} className="ml-auto w-64" />
+      </div>
+      <div className="space-y-6">
+        <ActionError state={load.state} />
+        {load.running ? (
+          <Loading label="กำลังอ่าน รวมกลุ่ม และปิดบังข้อมูล" />
+        ) : open.logsId ? (
+          <Batch key={open.logsId} id={open.logsId} />
+        ) : (
+          load.state.status !== "error" && <Empty title="ยังไม่ได้เปิด logs">Import ไฟล์ .log .txt .json หรือ .jsonl ได้ทันที ไฟล์ถูกอ่านในเครื่องนี้เท่านั้น</Empty>
+        )}
+      </div>
+    </>
+  );
+}
+
+function Batch({ id }: { id: string }) {
+  const { resource, reload } = useResource(id, () => ipc.getLogs(id));
+  return (
+    <Loaded from={resource} onRetry={reload} loading="กำลังโหลด logs">
+      {(batch) => <BatchDetail batch={batch} />}
+    </Loaded>
+  );
+}
+
+function BatchDetail({ batch }: { batch: LogBatch }) {
+  const { go, active, diagnose, dispatchDiagnose } = useApp();
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [filter, setFilter] = useState("");
+  const groups = useMemo(() => {
+    const needle = filter.trim().toLowerCase();
+    return batch.groups
+      .filter((g) => needle === "" || `${g.title} ${g.service ?? ""} ${g.level}`.toLowerCase().includes(needle))
+      .toSorted((a, b) => b.count - a.count);
+  }, [batch.groups, filter]);
+
+  const toggle = (fingerprint: string) => {
+    const next = new Set(selected);
+    if (!next.delete(fingerprint)) next.add(fingerprint);
+    setSelected(next);
+  };
+  const busy = isBusy(diagnose);
+  const start = (fingerprints: string[]) => {
+    dispatchDiagnose({ type: "prefill", draft: { agent: "bugTriage", workspaceId: active?.id ?? null, scanId: null, logs: [{ id: batch.id, fingerprints }], note: "" } });
+    go({ page: "diagnose" });
+  };
+
+  return (
+    <>
+      <div className="border-y border-line bg-panel px-4 py-3">
+        <p className="mono text-base font-semibold wrap-anywhere">{batch.label}</p>
+        <Facts
+          className="mt-1"
+          rows={[
+            ["ที่มา", `${logSourceLabel[batch.source]} · นำเข้า ${formatDateTime(batch.importedAt)}`],
+            ["เก็บไว้", `${formatCount(batch.keptEvents)} จาก ${formatCount(batch.totalEvents)} events รวมเป็น ${batch.groups.length} กลุ่ม`],
+            ["ปิดบังแล้ว", <RedactionCounts counts={batch.redactions} />],
+          ]}
+        />
+      </div>
+      {batch.warnings.length > 0 && (
+        <Notice tone="warn" title={`อ่านได้ไม่ครบ ${batch.warnings.length} จุด`}>
+          <ul>
+            {batch.warnings.map((w, i) => (
+              <li key={i}>{w}</li>
+            ))}
+          </ul>
+        </Notice>
+      )}
+      {batch.groups.length === 0 ? (
+        <Empty title="ไม่พบ error ในชุดนี้">อ่านแล้ว {formatCount(batch.totalEvents)} events ไม่มีรายการระดับ WARN ขึ้นไป, HTTP 5xx หรือ slow query</Empty>
+      ) : (
+        <Section
+          title="กลุ่ม error"
+          meta={`${groups.length === batch.groups.length ? groups.length : `${groups.length} จาก ${batch.groups.length}`} กลุ่ม เลือกกลุ่มที่ต้องการวินิจฉัย`}
+          actions={<input className="input w-60" type="search" aria-label="กรองกลุ่ม error" placeholder="กรองด้วยข้อความหรือ service" value={filter} onChange={(e) => setFilter(e.target.value)} />}
+        >
+          {groups.length === 0 ? (
+            <Empty title="ไม่มีกลุ่มที่ตรงกับคำค้น" action={<Button onClick={() => setFilter("")}>ล้างคำค้น</Button>} />
+          ) : (
+            <LogGroups
+              groups={groups}
+              selected={selected}
+              onToggle={toggle}
+              detailAction={(g) => (
+                <Button small disabled={busy} onClick={() => start([g.fingerprint])}>
+                  วินิจฉัยบัคนี้
+                </Button>
+              )}
+            />
+          )}
+          {selected.size > 0 && (
+            <div className="sticky bottom-[-40px] mt-3 flex flex-wrap items-center gap-4 border-t border-line-strong bg-bg py-3">
+              <Button variant="primary" disabled={busy} onClick={() => start([...selected])}>
+                {selected.size > 1 ? `วินิจฉัย ${selected.size} กลุ่มนี้` : "วินิจฉัยบัคนี้"}
+              </Button>
+              <Button onClick={() => setSelected(new Set())}>ล้างที่เลือก</Button>
+              <p className="text-sm text-ink-2">{busy ? "มีงานวินิจฉัยที่ยังไม่เสร็จ รอให้เสร็จหรือยกเลิกก่อน" : "ขั้นต่อไปคือตรวจ payload ยังไม่มีอะไรถูกส่ง"}</p>
+            </div>
+          )}
+        </Section>
+      )}
+      {batch.dependencies.length > 0 && (
+        <Section title="การเรียกระหว่าง service" meta="จาก trace">
+          <table className="tbl max-w-2xl">
+            <thead>
+              <tr>
+                <th>จาก</th>
+                <th>ไป</th>
+                <th className="num w-24">ครั้ง</th>
+              </tr>
+            </thead>
+            <tbody>
+              {batch.dependencies.map((d) => (
+                <tr key={`${d.from}>${d.to}`}>
+                  <td className="mono">{d.from}</td>
+                  <td className="mono">{d.to}</td>
+                  <td className="num">{formatCount(d.calls)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Section>
+      )}
+    </>
+  );
+}

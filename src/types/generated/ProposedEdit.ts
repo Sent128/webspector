@@ -6,7 +6,7 @@ export type ProposedEdit = {
  */
 file: string, 
 /**
- * Text copied exactly from the current file, long enough to occur only once.
+ * Text copied exactly from the current file, long enough to occur only once. Empty to create a new file.
  */
 search: string, 
 /**

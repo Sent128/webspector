@@ -6,5 +6,6 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   clearScreen: false,
   server: { port: 1420, strictPort: true, watch: { ignored: ["**/src-tauri/**"] } },
-  build: { target: "es2023", outDir: "dist" },
+  // The bundle loads from disk, so one 650 kB file costs nothing to fetch.
+  build: { target: "es2023", outDir: "dist", chunkSizeWarningLimit: 800 },
 });

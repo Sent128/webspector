@@ -1,0 +1,119 @@
+import type { AgentKind } from "../types/generated/AgentKind";
+import type { AppError } from "../types/generated/AppError";
+import type { DiagnosisRequest } from "../types/generated/DiagnosisRequest";
+import type { PayloadPreview } from "../types/generated/PayloadPreview";
+
+export interface LogPick {
+  id: string;
+  /** Empty means the core picks the most frequent groups. */
+  fingerprints: string[];
+}
+
+export interface Draft {
+  agent: AgentKind;
+  workspaceId: string | null;
+  scanId: string | null;
+  logs: LogPick[];
+  note: string;
+}
+
+export type SendNotice = { kind: "cancelled" } | { kind: "failed"; error: AppError };
+
+/** Only `preview` can lead to `running`, so nothing is sent before its payload was on screen. */
+export type DiagnoseState =
+  | { step: "compose"; draft: Draft; error: AppError | null }
+  | { step: "preparing"; draft: Draft; ticket: number }
+  | { step: "preview"; draft: Draft; payload: PayloadPreview; notice: SendNotice | null }
+  | { step: "running"; draft: Draft; payload: PayloadPreview; startedAt: number }
+  | { step: "cancelling"; draft: Draft; payload: PayloadPreview; startedAt: number }
+  | { step: "done"; draft: Draft; diagnosisId: string; tookMs: number };
+
+export type DiagnoseAction =
+  | { type: "edit"; change: Partial<Draft> }
+  | { type: "prefill"; draft: Draft }
+  | { type: "forget"; id: string }
+  | { type: "prepare"; ticket: number }
+  | { type: "prepared"; ticket: number; payload: PayloadPreview }
+  | { type: "prepareFailed"; ticket: number; error: AppError }
+  | { type: "back" }
+  | { type: "send"; at: number }
+  | { type: "cancel" }
+  | { type: "cancelFailed" }
+  | { type: "finished"; payloadId: string; diagnosisId: string; at: number }
+  | { type: "failed"; payloadId: string; error: AppError };
+
+export const emptyDraft: Draft = { agent: "bugTriage", workspaceId: null, scanId: null, logs: [], note: "" };
+export const initialDiagnose: DiagnoseState = { step: "compose", draft: emptyDraft, error: null };
+
+export const isBusy = (state: DiagnoseState) => state.step === "running" || state.step === "cancelling";
+
+export function diagnoseReducer(state: DiagnoseState, action: DiagnoseAction): DiagnoseState {
+  switch (action.type) {
+    case "edit":
+      return state.step === "compose" ? { ...state, draft: { ...state.draft, ...action.change }, error: null } : state;
+    case "prefill":
+      return isBusy(state) ? state : { step: "compose", draft: action.draft, error: null };
+    case "forget":
+      return { ...state, draft: withoutInput(state.draft, action.id) };
+    case "prepare":
+      return state.step === "compose" ? { step: "preparing", draft: state.draft, ticket: action.ticket } : state;
+    // A reply for a preparation the user already left carries an old ticket and is dropped.
+    case "prepared":
+      return state.step === "preparing" && state.ticket === action.ticket
+        ? { step: "preview", draft: state.draft, payload: action.payload, notice: null }
+        : state;
+    case "prepareFailed":
+      return state.step === "preparing" && state.ticket === action.ticket
+        ? { step: "compose", draft: state.draft, error: action.error }
+        : state;
+    case "back":
+      return isBusy(state) ? state : { step: "compose", draft: state.draft, error: null };
+    case "send":
+      return state.step === "preview" ? { step: "running", draft: state.draft, payload: state.payload, startedAt: action.at } : state;
+    case "cancel":
+      return state.step === "running" ? { ...state, step: "cancelling" } : state;
+    case "cancelFailed":
+      return state.step === "cancelling" ? { ...state, step: "running" } : state;
+    case "finished":
+      return "startedAt" in state && state.payload.id === action.payloadId
+        ? { step: "done", draft: state.draft, diagnosisId: action.diagnosisId, tookMs: action.at - state.startedAt }
+        : state;
+    case "failed": {
+      if (!("startedAt" in state) || state.payload.id !== action.payloadId) return state;
+      const notice: SendNotice = state.step === "cancelling" ? { kind: "cancelled" } : { kind: "failed", error: action.error };
+      return { step: "preview", draft: state.draft, payload: state.payload, notice };
+    }
+  }
+}
+
+function withoutInput(draft: Draft, id: string): Draft {
+  return {
+    ...draft,
+    workspaceId: draft.workspaceId === id ? null : draft.workspaceId,
+    scanId: draft.scanId === id ? null : draft.scanId,
+    logs: draft.logs.filter((l) => l.id !== id),
+  };
+}
+
+/** Why the agent has nothing to work with, or null when the draft can be prepared. */
+export function missingInput(draft: Draft): string | null {
+  switch (draft.agent) {
+    case "bugTriage":
+      return draft.logs.length === 0 ? "เลือก logs อย่างน้อย 1 ชุด" : null;
+    case "architecture":
+      return draft.workspaceId === null && draft.logs.length === 0 ? "เลือก workspace หรือ logs ที่มี trace" : null;
+    case "security":
+      return draft.workspaceId === null && draft.scanId === null ? "เลือกผลสแกนเว็บหรือ workspace" : null;
+  }
+}
+
+export function toRequest(draft: Draft): DiagnosisRequest {
+  return {
+    agent: draft.agent,
+    workspaceId: draft.workspaceId,
+    scanId: draft.scanId,
+    logIds: draft.logs.map((l) => l.id),
+    fingerprints: draft.agent === "bugTriage" ? draft.logs.flatMap((l) => l.fingerprints) : [],
+    note: draft.note.trim() || null,
+  };
+}

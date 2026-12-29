@@ -1,0 +1,99 @@
+import { useEffect, useState } from "react";
+import { RedactedText, RedactionCounts } from "../../components/Redaction";
+import { Button, Field, Section } from "../../components/ui";
+import { asAppError, ipc } from "../../lib/ipc";
+import type { AppError } from "../../types/generated/AppError";
+import type { CustomRule } from "../../types/generated/CustomRule";
+import type { RedactionPreview } from "../../types/generated/RedactionPreview";
+import type { SectionProps } from "./SettingsPage";
+
+export function PrivacySection({ draft, edit }: SectionProps) {
+  const rules = draft.customRules;
+  const setRule = (at: number, change: Partial<CustomRule>) => edit({ customRules: rules.map((r, i) => (i === at ? { ...r, ...change } : r)) });
+  return (
+    <div className="grid gap-x-12 min-[1160px]:grid-cols-2">
+      <div>
+        <Section title="โหมดออฟไลน์">
+          <label className="flex items-start gap-3">
+            <input type="checkbox" role="switch" className="mt-[3px]" checked={draft.offline} onChange={(e) => edit({ offline: e.target.checked })} />
+            <span>
+              <span className="block font-medium">บล็อกทุกการเชื่อมต่อที่ออกนอกเครือข่ายภายใน</span>
+              <span className="block text-sm text-ink-2">import ไฟล์ log, เปิดโฟลเดอร์, ปิดบังข้อมูล และวินิจฉัยผ่าน Ollama ยังใช้ได้ ส่วนสแกนเว็บ, OSV.dev, connector บน cloud และ AI บน cloud จะถูกปฏิเสธ</span>
+            </span>
+          </label>
+        </Section>
+        <Section
+          title="กฎปิดบังเพิ่มเติม"
+          actions={
+            <Button small onClick={() => edit({ customRules: [...rules, { name: "", pattern: "" }] })}>
+              เพิ่มกฎ
+            </Button>
+          }
+        >
+          <p className="pb-3 text-sm text-ink-2">กฎในตัวแอปปิดบัง API key, JWT, private key, connection string, อีเมล, เบอร์โทร, IP ภายใน และเลขบัตรอยู่แล้ว เพิ่ม regex สำหรับข้อมูลเฉพาะขององค์กร เช่น รหัสลูกค้า</p>
+          {rules.length > 0 && (
+            <ul className="space-y-3">
+              {rules.map((rule, i) => (
+                <li key={i} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto] items-end gap-2">
+                  <Field label="ชื่อ">{(props) => <input {...props} className="input" value={rule.name} onChange={(e) => setRule(i, { name: e.target.value })} />}</Field>
+                  <Field label="Regex">
+                    {(props) => <input {...props} className="input mono" value={rule.pattern} onChange={(e) => setRule(i, { pattern: e.target.value })} placeholder="CUST-\d{6}" spellCheck={false} autoCapitalize="off" />}
+                  </Field>
+                  <Button variant="quiet" aria-label={`ลบกฎ ${rule.name}`} onClick={() => edit({ customRules: rules.filter((_, j) => j !== i) })}>
+                    ลบ
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Section>
+      </div>
+      <Section title="ลองกฎ" meta="ทำในเครื่องนี้ ไม่บันทึก">
+        <Tester rules={rules} />
+      </Section>
+    </div>
+  );
+}
+
+const SAMPLE = "2026-12-29T03:14:07Z ERROR payment failed user=somchai@example.co.th phone=081-234-5678\nDATABASE_URL=postgres://app:s3cretpw@10.0.4.12:5432/orders";
+
+function Tester({ rules }: { rules: CustomRule[] }) {
+  const [text, setText] = useState(SAMPLE);
+  const [result, setResult] = useState<RedactionPreview | AppError | null>(null);
+  const usable = JSON.stringify(rules.filter((r) => r.pattern !== ""));
+
+  useEffect(() => {
+    let live = true;
+    const timer = setTimeout(async () => {
+      const next = await ipc.previewRedaction(text, JSON.parse(usable) as CustomRule[]).catch(asAppError);
+      if (live) setResult(next);
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [text, usable]);
+
+  return (
+    <div className="space-y-4">
+      <Field label="ข้อความตัวอย่าง">{(props) => <textarea {...props} className="input mono" rows={6} value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} />}</Field>
+      <div aria-live="polite">
+        <h3 className="pb-1 text-sm font-medium">สิ่งที่ AI จะเห็น</h3>
+        {result === null ? (
+          <p className="text-sm text-ink-2">กำลังตรวจ</p>
+        ) : "kind" in result ? (
+          <p className="mono text-critical wrap-anywhere">{result.message}</p>
+        ) : (
+          <>
+            <pre className="code">
+              <RedactedText text={result.text} />
+            </pre>
+            <div className="pt-2 text-sm">
+              <RedactionCounts counts={result.redactions} />
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
