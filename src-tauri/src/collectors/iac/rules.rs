@@ -147,7 +147,7 @@ rules! {
 
     TF_ADMIN_PORT = "config.terraform.open-admin-port", High,
         "เปิด port สำหรับผู้ดูแลหรือ database ให้ทั้งอินเทอร์เน็ต",
-        "กฎ ingress อนุญาต 0.0.0.0/0 เข้า port เช่น SSH, RDP หรือ database",
+        "กฎ ingress อนุญาต 0.0.0.0/0 เข้า port ที่ไม่ควรเปิดสู่ internet ดูเลข port ในหลักฐาน",
         "จำกัด CIDR ให้เหลือเฉพาะ VPN หรือ bastion หรืออ้างถึง security group ของแอปแทน";
     TF_OPEN_INGRESS = "config.terraform.open-ingress", Medium,
         "เปิด port ที่ไม่ใช่ 80/443 ให้ทั้งอินเทอร์เน็ต",
@@ -176,7 +176,7 @@ rules! {
 
     NGINX_OLD_TLS = "config.nginx.old-tls", Medium,
         "เปิดใช้ TLS เวอร์ชันเก่า",
-        "ssl_protocols ยังรับ SSLv3, TLSv1 หรือ TLSv1.1 ซึ่งถูกยกเลิกแล้ว (RFC 8996)",
+        "ssl_protocols ยังรับรุ่นที่ต่ำกว่า TLS 1.2 ซึ่งถูกยกเลิกแล้ว (RFC 8996)",
         "ตั้ง ssl_protocols TLSv1.2 TLSv1.3;";
     NGINX_AUTOINDEX = "config.nginx.autoindex", Low,
         "เปิด directory listing",

@@ -17,7 +17,7 @@ Rules for `edits`: propose one only when the file's current text is in the evide
 pub fn system(agent: AgentKind, language: Language) -> String {
     let role = match agent {
         AgentKind::Architecture => "\
-Your job here is architecture. You get a component graph read from config files and traces, plus the files themselves. Explain how the system fits together, then find bottlenecks and single points of failure. In `components`, use the graph's node ids. Add an inferred edge only when a file or trace shows the connection and the graph lacks it. Do not call something a single point of failure without saying what stops working when it fails.",
+Your job here is architecture. You get a component graph read from config files and traces, plus the files themselves. Explain how the system fits together, then find bottlenecks and single points of failure. In `components`, use the graph's node ids. Add an inferred edge only when a file or trace shows the connection and the graph lacks it. Do not call something a single point of failure without saying what stops working when it fails. Report only what affects capacity, latency or availability. Another agent covers security.",
         AgentKind::BugTriage => "\
 Your job here is root cause analysis. You get grouped production errors, the source code their stack frames point to, recent commits that touched those files, and related code. Trace each error from where it surfaces back to where the wrong value or state first appears, and report that as the root cause, not the line that threw. Name a suspect commit only if its diff shows the change that introduced the fault. Put the most likely cause first.",
         AgentKind::Security => "\
