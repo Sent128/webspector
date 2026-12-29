@@ -135,7 +135,7 @@ impl App {
 
     // ------------------------------------------------------------ collectors
 
-    pub async fn scan_web(&self, url: &str, authorized_host: Option<&str>) -> Result<Stored<WebScan>> {
+    pub async fn scan_web(&self, url: &str, authorized_host: Option<&str>, auth: Option<WebAuth>) -> Result<Stored<WebScan>> {
         // Active scanning is opt-in. The UI sends the host only after the user confirms they own
         // it, and the setting must be on, so a passive scan can never turn into an active one.
         let active = match authorized_host.map(str::trim).filter(|h| !h.is_empty()) {
@@ -147,10 +147,31 @@ impl App {
             }
             None => None,
         };
-        let scan = collectors::web::scan(&self.net, url, active).await?;
+        let auth = self.resolve_auth(url, auth).await?;
+        let scan = collectors::web::scan(&self.net, url, active, auth.as_ref()).await?;
         let id = new_id();
         self.db.insert(&id, HistoryKind::WebScan, &scan.final_url, scan.scanned_at, &scan)?;
         Ok(Stored { id, value: scan })
+    }
+
+    /// Turns the user's authentication into the request headers the scanners send. When a form
+    /// login is given, it signs in with a browser and adds the session cookie it gets back.
+    async fn resolve_auth(&self, url: &str, auth: Option<WebAuth>) -> Result<Option<reqwest::header::HeaderMap>> {
+        let Some(auth) = auth.filter(|a| !a.headers.is_empty() || a.login.is_some()) else { return Ok(None) };
+        let mut map = header_map(&auth.headers)?;
+        if let Some(login) = auth.login {
+            let Some(browser) = collectors::qa::find_browser() else {
+                return Err(AppError::Invalid(tr!("No Chromium browser was found. Install Chrome, Edge or Brave to sign in for a scan")));
+            };
+            let cookie = blocking(move || collectors::qa::login_cookies(&browser, &login)).await?;
+            if !cookie.is_empty() { append_cookie(&mut map, &cookie); }
+        }
+        // A session must never leave over plain HTTP to a host that is not on this machine.
+        let target = crate::net::parse_url(url)?;
+        if target.scheme() == "http" && !crate::net::is_local(&target).await {
+            return Err(AppError::Invalid(tr!("{host} uses http, so the app will not send a login session to it. Use https", host = target.host_str().unwrap_or_default().to_owned())));
+        }
+        Ok(Some(map))
     }
 
     /// Drives a real browser over the site like a QA tester. With `login` it signs in first, in
@@ -583,6 +604,31 @@ impl App {
         let text = report::render(&self.diagnosis(id)?, format, self.db.settings()?.language)?;
         std::fs::write(path, text).map_err(|e| AppError::Storage(tr!("Could not write the file: {error}", error = e)))
     }
+}
+
+/// Turns the user's header list into a validated header map. An unusable name or value is an error
+/// rather than silently dropped.
+fn header_map(headers: &[HttpHeader]) -> Result<reqwest::header::HeaderMap> {
+    use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+    let mut map = HeaderMap::new();
+    for h in headers {
+        let name = h.name.trim();
+        if name.is_empty() && h.value.trim().is_empty() { continue; }
+        let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| AppError::Invalid(tr!("{header} is not a valid header name", header = h.name.clone())))?;
+        let value = HeaderValue::from_str(h.value.trim()).map_err(|_| AppError::Invalid(tr!("The value of {header} has characters a header cannot carry", header = name.as_str().to_owned())))?;
+        map.append(name, value);
+    }
+    Ok(map)
+}
+
+/// Merges a harvested session into any `Cookie` header the user also gave.
+fn append_cookie(map: &mut reqwest::header::HeaderMap, cookie: &str) {
+    use reqwest::header::{COOKIE, HeaderValue};
+    let combined = match map.get(COOKIE).and_then(|v| v.to_str().ok()) {
+        Some(existing) if !existing.is_empty() => format!("{existing}; {cookie}"),
+        _ => cookie.to_owned(),
+    };
+    if let Ok(value) = HeaderValue::from_str(&combined) { map.insert(COOKIE, value); }
 }
 
 fn describe(id: String, root: &Path, label: String, source: WorkspaceSource) -> Result<WorkspaceInfo> {

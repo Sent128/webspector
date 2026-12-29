@@ -36,16 +36,41 @@ pub fn find_browser() -> Option<PathBuf> {
     headless_chrome::browser::default_executable().ok()
 }
 
-/// Runs the smoke pass, after an optional login. Blocking: the caller runs it off the async threads.
-pub fn test(url: &str, browser: &Path, max_pages: usize, login: Option<&QaLogin>) -> Result<QaReport> {
-    let start = parse_url(url)?;
+/// Launches the headless browser.
+fn launch(browser: &Path) -> Result<Browser> {
     let options = LaunchOptions::default_builder()
         .path(Some(browser.to_owned()))
         .headless(true)
         .idle_browser_timeout(Duration::from_secs(120))
         .build()
         .map_err(|e| AppError::Invalid(tr!("Could not configure the browser: {error}", error = e.to_string())))?;
-    let chrome = Browser::new(options).map_err(|e| AppError::Invalid(tr!("Could not start the browser: {error}. Install Chrome, Edge or another Chromium browser", error = e.to_string())))?;
+    Browser::new(options).map_err(|e| AppError::Invalid(tr!("Could not start the browser: {error}. Install Chrome, Edge or another Chromium browser", error = e.to_string())))
+}
+
+/// Logs in with a form and returns the session as a `Cookie` header value, for the scanners that
+/// use plain HTTP. Blocking.
+pub fn login_cookies(browser: &Path, creds: &QaLogin) -> Result<String> {
+    if creds.login_url.trim().is_empty() {
+        return Err(AppError::Invalid(tr!("The login page URL is needed to sign in for a scan")));
+    }
+    let chrome = launch(browser)?;
+    let at = parse_url(&creds.login_url)?;
+    let tab = chrome.new_tab().map_err(net_error)?;
+    tab.set_default_timeout(PER_PAGE_TIMEOUT);
+    tab.navigate_to(at.as_str()).and_then(|t| t.wait_until_navigated()).map_err(net_error)?;
+    std::thread::sleep(SETTLE);
+    if !fill_login_form(&tab, creds) {
+        return Err(AppError::Invalid(tr!("No login form was found on that page")));
+    }
+    std::thread::sleep(Duration::from_millis(1800));
+    let cookies = tab.get_cookies().map_err(net_error)?;
+    Ok(cookies.iter().filter(|c| !c.value.is_empty()).map(|c| format!("{}={}", c.name, c.value)).collect::<Vec<_>>().join("; "))
+}
+
+/// Runs the smoke pass, after an optional login. Blocking: the caller runs it off the async threads.
+pub fn test(url: &str, browser: &Path, max_pages: usize, login: Option<&QaLogin>) -> Result<QaReport> {
+    let start = parse_url(url)?;
+    let chrome = launch(browser)?;
 
     let mut queue = VecDeque::from([without_fragment(start.clone())]);
     let mut seen: HashSet<String> = HashSet::from([queue[0].as_str().to_owned()]);
@@ -122,6 +147,24 @@ fn log_in(chrome: &Browser, creds: &QaLogin, at: &Url) -> Result<bool> {
     tab.navigate_to(at.as_str()).and_then(|t| t.wait_until_navigated()).map_err(net_error)?;
     std::thread::sleep(SETTLE);
 
+    if !fill_login_form(&tab, creds) {
+        let _ = tab.close(true);
+        return Ok(false);
+    }
+    // Let the login request and its redirect finish.
+    std::thread::sleep(Duration::from_millis(1800));
+    let still_asking = tab.evaluate("document.querySelector('input[type=password]') !== null", false)
+        .ok()
+        .and_then(|r| r.value)
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let _ = tab.close(true);
+    Ok(!still_asking)
+}
+
+/// Fills the one password field and the username field before it, then submits that form only.
+/// Returns whether a login form was found. It submits no other form.
+fn fill_login_form(tab: &headless_chrome::Tab, creds: &QaLogin) -> bool {
     let script = format!(
         r#"(() => {{
           const pass = document.querySelector('input[type=password]');
@@ -143,20 +186,7 @@ fn log_in(chrome: &Browser, creds: &QaLogin, at: &Url) -> Result<bool> {
         username = serde_json::to_string(&creds.username).unwrap_or_default(),
         password = serde_json::to_string(&creds.password).unwrap_or_default(),
     );
-    let found = tab.evaluate(&script, false).ok().and_then(|r| r.value).and_then(|v| v.as_bool()).unwrap_or(false);
-    if !found {
-        let _ = tab.close(true);
-        return Ok(false);
-    }
-    // Let the login request and its redirect finish.
-    std::thread::sleep(Duration::from_millis(1800));
-    let still_asking = tab.evaluate("document.querySelector('input[type=password]') !== null", false)
-        .ok()
-        .and_then(|r| r.value)
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true);
-    let _ = tab.close(true);
-    Ok(!still_asking)
+    tab.evaluate(&script, false).ok().and_then(|r| r.value).and_then(|v| v.as_bool()).unwrap_or(false)
 }
 
 /// Everything the browser reports while one page loads.

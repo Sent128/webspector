@@ -189,13 +189,21 @@ wire! {
         pub console_errors: u32,
         pub broken_resources: u32,
     }
-    /// Test-account credentials for the opt-in interactive pass. They are used to log in once and
-    /// are never stored.
+    /// Test-account credentials for a form login. They are used to log in once and are never stored.
     pub struct QaLogin {
         /// The page that holds the login form. Empty uses the URL being tested.
         pub login_url: String,
         pub username: String,
         pub password: String,
+    }
+    pub struct HttpHeader { pub name: String, pub value: String }
+    /// How the web tools reach a site that needs a login. Either or both may be set.
+    pub struct WebAuth {
+        /// Headers sent with every request, such as `Cookie` or `Authorization`, copied from a
+        /// browser where the user is already signed in.
+        pub headers: Vec<HttpHeader>,
+        /// A form login the tool performs first, in a browser, to obtain a session.
+        pub login: Option<QaLogin>,
     }
 }
 

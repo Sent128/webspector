@@ -27,8 +27,11 @@ const FOREIGN_ORIGIN: &str = "https://webspector.invalid";
 /// A scan that stops at an untrusted certificate sends nothing over that connection. It returns
 /// the TLS description and its findings with `status` 0, an empty `http_version`, and no headers
 /// or timing samples.
-pub async fn scan(net: &Net, url: &str, active_for: Option<&str>) -> Result<WebScan> {
+pub async fn scan(net: &Net, url: &str, active_for: Option<&str>, auth: Option<&HeaderMap>) -> Result<WebScan> {
     let start = parse_url(url)?;
+    // Headers (a session cookie, an Authorization) sent with every request, so an authenticated
+    // site answers with its real pages instead of a login screen.
+    let auth = auth.cloned().unwrap_or_default();
     let scanned_at = Utc::now();
     let mut current = start.clone();
     let mut redirects = Vec::new();
@@ -46,7 +49,7 @@ pub async fn scan(net: &Net, url: &str, active_for: Option<&str>) -> Result<WebS
         if tls.as_ref().is_some_and(|(_, probe)| !probe.info.trusted) {
             break None;
         }
-        let page = get(net, &current, HeaderMap::new()).await?;
+        let page = get(net, &current, auth.clone()).await?;
         request_count += 1;
         for cookie in page.headers.get_all(SET_COOKIE) {
             if let Some(cookie) = parse::cookie(&String::from_utf8_lossy(cookie.as_bytes()), scanned_at) {
@@ -72,7 +75,12 @@ pub async fn scan(net: &Net, url: &str, active_for: Option<&str>) -> Result<WebS
     if let Some(first) = &first {
         cors = cors_of(&first.headers);
         samples.push(first.sample());
-        for headers in [HeaderMap::new(), HeaderMap::from_iter([(ORIGIN, HeaderValue::from_static(FOREIGN_ORIGIN))])] {
+        let foreign_origin = {
+            let mut headers = auth.clone();
+            headers.insert(ORIGIN, HeaderValue::from_static(FOREIGN_ORIGIN));
+            headers
+        };
+        for headers in [auth.clone(), foreign_origin] {
             let asks_cors = headers.contains_key(ORIGIN);
             let failure = match get(net, &current, headers).await {
                 Ok(page) => {
@@ -142,7 +150,7 @@ pub async fn scan(net: &Net, url: &str, active_for: Option<&str>) -> Result<WebS
     // than a redirector in front of it, but only while that is still the host the user authorized.
     if let Some(host) = active_for {
         scan.active = Some(if current.host_str().is_some_and(|h| h.eq_ignore_ascii_case(host)) {
-            let (extra, report) = active::run(net, &current, host).await?;
+            let (extra, report) = active::run(net, &current, host, &auth).await?;
             scan.findings.extend(extra);
             scan.findings.sort_by_key(|f| f.severity);
             scan.request_count += report.request_count;

@@ -10,7 +10,9 @@ import { t, tn } from "../lib/i18n";
 import { ipc } from "../lib/ipc";
 import type { Route } from "../lib/nav";
 import type { ActiveScanReport } from "../types/generated/ActiveScanReport";
+import type { HttpHeader } from "../types/generated/HttpHeader";
 import type { Settings } from "../types/generated/Settings";
+import type { WebAuth } from "../types/generated/WebAuth";
 import type { TimingInfo } from "../types/generated/TimingInfo";
 import type { TlsInfo } from "../types/generated/TlsInfo";
 import type { WebScan } from "../types/generated/WebScan";
@@ -26,11 +28,18 @@ function hostOf(url: string): string | null {
 export function Scan() {
   const { open, go, show, reloadHistory, settings } = useApp();
   const [url, setUrl] = useState("");
-  const scan = useAction(async (target: string, host: string | null) => {
-    const { id } = await ipc.scanWeb(target, host);
+  const [auth, setAuth] = useState<AuthDraft>({ on: false, username: "", password: "", loginUrl: "", headers: [] });
+  const scan = useAction(async (target: string, host: string | null, webAuth: WebAuth | null) => {
+    const { id } = await ipc.scanWeb(target, host, webAuth);
     reloadHistory();
     show({ page: "scan", id });
   });
+  const buildAuth = (): WebAuth | null => {
+    if (!auth.on) return null;
+    const headers = auth.headers.filter((h) => h.name.trim() !== "");
+    const login = auth.username !== "" && auth.password !== "" ? { loginUrl: auth.loginUrl.trim(), username: auth.username, password: auth.password } : null;
+    return headers.length > 0 || login ? { headers, login } : null;
+  };
 
   return (
     <>
@@ -41,7 +50,7 @@ export function Scan() {
           e.preventDefault();
           const target = normalizeUrl(url);
           setUrl(target);
-          scan.start(target, null);
+          scan.start(target, null, buildAuth());
         }}
       >
         <Field label="URL" className="min-w-72 flex-1">
@@ -54,7 +63,8 @@ export function Scan() {
         </Button>
         <HistoryPicker kind="webScan" label={t("Earlier scans")} value={open.scanId} onPick={(id) => go({ page: "scan", id })} className="w-72" />
       </form>
-      <ActiveScanControl settings={settings} url={url} busy={scan.running} onRun={(host) => scan.start(normalizeUrl(url), host)} go={go} />
+      <AuthSection auth={auth} setAuth={setAuth} />
+      <ActiveScanControl settings={settings} url={url} busy={scan.running} onRun={(host) => scan.start(normalizeUrl(url), host, buildAuth())} go={go} />
       <div className="space-y-6">
         <ActionError state={scan.state} />
         {scan.running ? (
@@ -66,6 +76,61 @@ export function Scan() {
         )}
       </div>
     </>
+  );
+}
+
+interface AuthDraft {
+  on: boolean;
+  username: string;
+  password: string;
+  loginUrl: string;
+  headers: HttpHeader[];
+}
+
+function AuthSection({ auth, setAuth }: { auth: AuthDraft; setAuth: (f: (a: AuthDraft) => AuthDraft) => void }) {
+  const editHeader = (at: number, change: Partial<HttpHeader>) => setAuth((a) => ({ ...a, headers: a.headers.map((h, i) => (i === at ? { ...h, ...change } : h)) }));
+  return (
+    <div className="mb-8 -mt-4 border border-line bg-panel">
+      <label className="flex items-start gap-3 p-3 text-sm">
+        <input type="checkbox" className="mt-[3px]" checked={auth.on} onChange={(e) => setAuth((a) => ({ ...a, on: e.target.checked }))} />
+        <span>
+          <span className="block font-medium">{t("This site needs a login")}</span>
+          <span className="block text-ink-2">{t("Sign in or attach a session so the scan sees the real pages instead of a login screen. Only scan a site you are allowed to")}</span>
+        </span>
+      </label>
+      {auth.on && (
+        <div className="space-y-5 border-t border-line p-3">
+          <div>
+            <p className="pb-2 text-sm font-medium">{t("Sign in with a test account")}</p>
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.3fr)] gap-3 max-[900px]:grid-cols-1">
+              <Field label={t("Username")}>{(props) => <input {...props} className="input" value={auth.username} onChange={(e) => setAuth((a) => ({ ...a, username: e.target.value }))} autoCapitalize="off" autoCorrect="off" />}</Field>
+              <Field label={t("Password")}>{(props) => <input {...props} type="password" className="input" value={auth.password} onChange={(e) => setAuth((a) => ({ ...a, password: e.target.value }))} />}</Field>
+              <Field label={t("Login page")} hint={t("Leave empty to use the URL above")}>
+                {(props) => <input {...props} className="input mono" value={auth.loginUrl} onChange={(e) => setAuth((a) => ({ ...a, loginUrl: e.target.value }))} placeholder="https://example.com/login" spellCheck={false} autoCapitalize="off" />}
+              </Field>
+            </div>
+          </div>
+          <div>
+            <div className="flex items-center justify-between pb-1">
+              <p className="text-sm font-medium">{t("Or paste session headers")}</p>
+              <Button small onClick={() => setAuth((a) => ({ ...a, headers: [...a.headers, { name: "", value: "" }] }))}>
+                {t("Add a header")}
+              </Button>
+            </div>
+            <p className="pb-2 text-xs text-ink-2">{t("Paste a Cookie or Authorization header from a browser where you are signed in. This works for any login, including SSO and 2FA")}</p>
+            {auth.headers.map((h, i) => (
+              <div key={i} className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto] items-end gap-2 pb-2">
+                <Field label={t("Header name")}>{(props) => <input {...props} className="input mono" value={h.name} onChange={(e) => editHeader(i, { name: e.target.value })} placeholder="Cookie" spellCheck={false} autoCapitalize="off" />}</Field>
+                <Field label={t("Header value")}>{(props) => <input {...props} className="input mono" value={h.value} onChange={(e) => editHeader(i, { value: e.target.value })} placeholder="session=..." spellCheck={false} autoCapitalize="off" />}</Field>
+                <Button variant="quiet" aria-label={t("Remove header")} onClick={() => setAuth((a) => ({ ...a, headers: a.headers.filter((_, j) => j !== i) }))}>
+                  {t("Remove")}
+                </Button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 

@@ -12,6 +12,7 @@ Webspector เป็นแอปเดสก์ท็อปที่ช่วย
 
 - **สแกนเว็บแบบไม่รบกวนระบบ** ตรวจ security header, TLS และ certificate, cookie, CORS และเวลาตอบสนอง โดยจำกัดความถี่ของ request
 - **ทดสอบช่องโหว่เมื่อคุณเปิดใช้** active scan แบบเลือกเปิดจะไล่หน้าเว็บและทดสอบพารามิเตอร์หา reflected XSS และ error ของฐานข้อมูล ปิดเป็นค่าเริ่มต้น ให้ยืนยันว่าเป็นเจ้าของ host ก่อน และไม่ทำลายข้อมูล ส่งเฉพาะ GET ไม่ส่งฟอร์ม ไม่ลอง login และไม่ส่งอะไรที่เปลี่ยนข้อมูล
+- **login ก่อนสแกนได้** web scan และ active scan เข้าหน้าหลัง login ได้ ทั้งแบบใส่ username/password ของบัญชีทดสอบ (login ผ่านเบราว์เซอร์เพื่อเอา session) หรือวาง cookie หรือ header `Authorization` จากเบราว์เซอร์ที่ login อยู่ แบบวาง session ใช้ได้กับ login ทุกแบบ รวม SSO และ 2FA
 - **ทดสอบแบบ QA tester** เปิดเว็บด้วยเบราว์เซอร์จริงแล้วเดินดูทั้งไซต์ รายงาน JavaScript error, ลิงก์และรูปเสีย, หน้า error, หน้าช้า และปัญหา accessibility เลือกให้ login ด้วยบัญชีทดสอบเพื่อตรวจหน้าหลัง login ได้ แต่ไม่ส่งฟอร์มอื่น ต้องมีเบราว์เซอร์ตระกูล Chromium (Chrome, Edge, Brave) ติดตั้งไว้
 - **อ่าน log** จากไฟล์, Sentry, Datadog, CloudWatch, Jaeger และไฟล์ OpenTelemetry (OTLP) แล้วรวม error ที่ซ้ำกัน
 - **อ่านโค้ด** จากโฟลเดอร์ในเครื่อง, GitHub หรือ GitLab ทั้ง Dockerfile, Compose, Kubernetes, Terraform, nginx และ lockfile (npm, Cargo, yarn, pnpm, Poetry, uv) วาดแผนภาพระบบ และตรวจ dependency กับ [OSV.dev](https://osv.dev) เมื่อคุณสั่ง

@@ -26,7 +26,7 @@ pub async fn check_token(app: AppState<'_>, slot: SecretSlot, base_url: Option<S
 pub fn preview_redaction(app: AppState, text: String, rules: Vec<CustomRule>) -> Result<RedactionPreview> { app.preview_redaction(&text, &rules) }
 
 #[tauri::command]
-pub async fn scan_web(app: AppState<'_>, url: String, authorized_host: Option<String>) -> Result<Stored<WebScan>> { app.scan_web(&url, authorized_host.as_deref()).await }
+pub async fn scan_web(app: AppState<'_>, url: String, authorized_host: Option<String>, auth: Option<WebAuth>) -> Result<Stored<WebScan>> { app.scan_web(&url, authorized_host.as_deref(), auth).await }
 #[tauri::command]
 pub async fn qa_test(app: AppState<'_>, url: String, login: Option<QaLogin>) -> Result<QaReport> { app.qa_test(&url, login).await }
 #[tauri::command]

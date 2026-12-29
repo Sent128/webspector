@@ -201,7 +201,7 @@ async fn a_web_scan_feeds_the_security_agent() {
     let b = bench(json!({"summary": "s", "issues": [{"severity": "medium", "title": "no CSP", "explanation": "", "evidence": [], "remediation": ""}], "edits": []})).await;
     let site = MockServer::start().await;
     Mock::given(method("GET")).respond_with(ResponseTemplate::new(200).insert_header("set-cookie", "session=N0tARealPassw0rd; Path=/").insert_header("server", "nginx/1.25.1")).mount(&site).await;
-    let scan = b.app.scan_web(&site.uri(), None).await.unwrap();
+    let scan = b.app.scan_web(&site.uri(), None, None).await.unwrap();
     assert_eq!(site.received_requests().await.unwrap().len(), scan.value.request_count as usize, "the reported count is the real one");
     let preview = b.app.prepare_diagnosis(DiagnosisRequest { scan_id: Some(scan.id.clone()), ..request(AgentKind::Security) }).await.unwrap();
     assert!(preview.user.contains("nginx/1.25.1"));
@@ -400,14 +400,14 @@ async fn an_active_scan_is_gated_by_the_setting_and_an_authorized_host() {
     let host = site.uri().strip_prefix("http://").unwrap().split(':').next().unwrap().to_owned();
 
     // Off by default: an active scan is refused outright.
-    assert!(matches!(b.app.scan_web(&site.uri(), Some(&host)).await, Err(AppError::Invalid(_))));
+    assert!(matches!(b.app.scan_web(&site.uri(), Some(&host), None).await, Err(AppError::Invalid(_))));
     assert!(!site.received_requests().await.unwrap().iter().any(|r| r.url.path() == "/.env"), "no probe was sent");
 
     let mut settings = b.app.settings().unwrap();
     settings.active_scan = true;
     b.app.save_settings(settings).unwrap();
 
-    let scan = b.app.scan_web(&site.uri(), Some(&host)).await.unwrap().value;
+    let scan = b.app.scan_web(&site.uri(), Some(&host), None).await.unwrap().value;
     let report = scan.active.as_ref().expect("the active scan ran");
     assert!(report.pages_crawled >= 1 && report.authorized_host == host);
     assert!(scan.findings.iter().any(|f| f.rule == "active.exposure.sensitive-path"), "{:?}", scan.findings);

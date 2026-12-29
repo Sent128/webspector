@@ -23,6 +23,7 @@ import type { SecretStatus } from "../types/generated/SecretStatus";
 import type { Settings } from "../types/generated/Settings";
 import type { Stored } from "../types/generated/Stored";
 import type { TokenCheck } from "../types/generated/TokenCheck";
+import type { WebAuth } from "../types/generated/WebAuth";
 import type { WebScan } from "../types/generated/WebScan";
 import type { WorkspaceAnalysis } from "../types/generated/WorkspaceAnalysis";
 import type { WorkspaceInfo } from "../types/generated/WorkspaceInfo";
@@ -40,8 +41,8 @@ export const ipc = {
   /** Asks the provider which scopes the stored token has. `baseUrl` is for self-hosted Sentry or GitLab. */
   checkToken: (slot: SecretSlot, baseUrl: string | null) => invoke<TokenCheck>("check_token", { slot, baseUrl }),
 
-  /** `authorizedHost` runs the opt-in active scan, and must be the host the user confirmed owning. */
-  scanWeb: (url: string, authorizedHost: string | null = null) => invoke<Stored<WebScan>>("scan_web", { url, authorizedHost }),
+  /** `authorizedHost` runs the opt-in active scan, and must be the host the user confirmed owning. `auth` signs in or carries a session. */
+  scanWeb: (url: string, authorizedHost: string | null = null, auth: WebAuth | null = null) => invoke<Stored<WebScan>>("scan_web", { url, authorizedHost, auth }),
   /** Drives a real browser over the site like a QA tester. Needs a Chromium browser installed. */
   qaTest: (url: string, login: QaLogin | null = null) => invoke<QaReport>("qa_test", { url, login }),
   importLogFile: (path: string) => invoke<LogBatch>("import_log_file", { path }),

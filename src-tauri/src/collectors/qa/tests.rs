@@ -79,3 +79,24 @@ async fn it_logs_in_and_tests_the_pages_behind_the_login() {
     assert!(report.pages.iter().any(|p| p.url.ends_with("/account")), "the authenticated page was tested: {:?}", report.pages);
     assert!(report.findings.iter().any(|f| f.rule == "qa.console.error" && f.location.as_deref().is_some_and(|l| l.ends_with("/account"))), "found the defect behind login: {:?}", report.findings);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a Chromium browser"]
+async fn it_harvests_the_session_cookie_from_a_form_login() {
+    use crate::types::QaLogin;
+    let Some(browser) = find_browser() else {
+        eprintln!("no Chromium browser found, skipping");
+        return;
+    };
+    let server = MockServer::start().await;
+    mount(&server, "/login", ResponseTemplate::new(200).set_body_raw(
+        "<html><body><form action=\"/login\" method=\"post\"><input name=\"user\" type=\"text\"><input name=\"pass\" type=\"password\"><button type=\"submit\">Sign in</button></form></body></html>", "text/html")).await;
+    Mock::given(method("POST")).and(path("/login"))
+        .respond_with(ResponseTemplate::new(302).insert_header("location", "/").insert_header("set-cookie", "session=ok; Path=/"))
+        .mount(&server).await;
+    mount(&server, "/", ResponseTemplate::new(200).set_body_raw("<html><body>home</body></html>", "text/html")).await;
+
+    let login = QaLogin { login_url: format!("{}/login", server.uri()), username: "u".into(), password: "p".into() };
+    let cookies = tokio::task::spawn_blocking(move || login_cookies(&browser, &login)).await.unwrap().unwrap();
+    assert!(cookies.contains("session=ok"), "harvested the session cookie: {cookies:?}");
+}

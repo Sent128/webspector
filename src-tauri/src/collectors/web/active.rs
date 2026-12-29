@@ -29,7 +29,7 @@ const MAX_BODY: usize = 1 << 20;
 
 /// Runs the active scan. Returns the extra findings and a report of what it did. The caller has
 /// already checked that active scanning is enabled.
-pub async fn run(net: &Net, start: &Url, authorized_host: &str) -> Result<(Vec<Finding>, ActiveScanReport)> {
+pub async fn run(net: &Net, start: &Url, authorized_host: &str, auth: &HeaderMap) -> Result<(Vec<Finding>, ActiveScanReport)> {
     // The probes may only touch the exact host the user confirmed owning.
     if !start.host_str().is_some_and(|h| h.eq_ignore_ascii_case(authorized_host)) {
         return Err(AppError::Invalid(tr!(
@@ -40,10 +40,10 @@ pub async fn run(net: &Net, start: &Url, authorized_host: &str) -> Result<(Vec<F
 
     let mut requests = 0;
     let mut warnings = Vec::new();
-    let (pages_crawled, targets) = crawl(net, start, &mut requests, &mut warnings).await;
+    let (pages_crawled, targets) = crawl(net, start, &mut requests, &mut warnings, auth).await;
 
-    let mut findings = exposed_paths(net, start, &mut requests, &mut warnings).await;
-    let params_tested = probe(net, &targets, &mut findings, &mut requests, &mut warnings).await;
+    let mut findings = exposed_paths(net, start, &mut requests, &mut warnings, auth).await;
+    let params_tested = probe(net, &targets, &mut findings, &mut requests, &mut warnings, auth).await;
 
     for f in &mut findings {
         f.evidence = f.evidence.take().map(|e| super::parse::mask_text(&e));
@@ -54,8 +54,8 @@ pub async fn run(net: &Net, start: &Url, authorized_host: &str) -> Result<(Vec<F
 }
 
 /// Reads a page and returns its status and body, or an error. The body stops at [`MAX_BODY`].
-async fn fetch(net: &Net, url: &Url) -> Result<(u16, String)> {
-    let mut headers = HeaderMap::new();
+async fn fetch(net: &Net, url: &Url, auth: &HeaderMap) -> Result<(u16, String)> {
+    let mut headers = auth.clone();
     headers.insert(ACCEPT, HeaderValue::from_static("text/html,application/xhtml+xml,*/*;q=0.8"));
     let mut response = net.send(ReadRequest::Get { url: url.clone(), headers }).await?;
     let status = response.status().as_u16();
@@ -70,7 +70,7 @@ async fn fetch(net: &Net, url: &Url) -> Result<(u16, String)> {
 }
 
 /// Visits same-origin pages, collecting the ones with query parameters as probe targets.
-async fn crawl(net: &Net, start: &Url, requests: &mut u32, warnings: &mut Vec<Message>) -> (u32, Vec<Url>) {
+async fn crawl(net: &Net, start: &Url, requests: &mut u32, warnings: &mut Vec<Message>, auth: &HeaderMap) -> (u32, Vec<Url>) {
     let origin = start.origin();
     let mut queue = VecDeque::from([without_fragment(start.clone())]);
     let mut seen: HashSet<String> = HashSet::from([queue[0].as_str().to_owned()]);
@@ -82,7 +82,7 @@ async fn crawl(net: &Net, start: &Url, requests: &mut u32, warnings: &mut Vec<Me
         if pages as usize >= MAX_PAGES || *requests >= MAX_REQUESTS {
             break;
         }
-        let body = match fetch(net, &url).await {
+        let body = match fetch(net, &url, auth).await {
             Ok((status, body)) => {
                 *requests += 1;
                 if (200..300).contains(&status) { body } else { continue }
@@ -110,7 +110,7 @@ async fn crawl(net: &Net, start: &Url, requests: &mut u32, warnings: &mut Vec<Me
 }
 
 /// Injects a harmless marker and a single quote into each parameter, one at a time.
-async fn probe(net: &Net, targets: &[Url], findings: &mut Vec<Finding>, requests: &mut u32, warnings: &mut Vec<Message>) -> u32 {
+async fn probe(net: &Net, targets: &[Url], findings: &mut Vec<Finding>, requests: &mut u32, warnings: &mut Vec<Message>, auth: &HeaderMap) -> u32 {
     let mut params_tested = 0;
     for target in targets {
         let keys: Vec<String> = target.query_pairs().map(|(k, _)| k.into_owned()).collect::<HashSet<_>>().into_iter().collect();
@@ -125,7 +125,7 @@ async fn probe(net: &Net, targets: &[Url], findings: &mut Vec<Finding>, requests
             // characters come back unescaped, so an escaped reflection is correctly left alone.
             let marker = format!("wzspqr{i}z");
             let payload = format!("{marker}'\"<svg/onload=1>");
-            match fetch(net, &with_param(target, key, &payload)).await {
+            match fetch(net, &with_param(target, key, &payload), auth).await {
                 Ok((_, body)) => {
                     *requests += 1;
                     if body.contains(&payload) {
@@ -137,7 +137,7 @@ async fn probe(net: &Net, targets: &[Url], findings: &mut Vec<Finding>, requests
 
             // Error-based SQL injection: appending a quote often breaks SQL that was built by
             // concatenation, and the server leaks a database error. This changes nothing.
-            match fetch(net, &with_param(target, key, "wzspqr'")).await {
+            match fetch(net, &with_param(target, key, "wzspqr'"), auth).await {
                 Ok((_, body)) => {
                     *requests += 1;
                     if sql_error(&body).is_some() {
@@ -152,7 +152,7 @@ async fn probe(net: &Net, targets: &[Url], findings: &mut Vec<Finding>, requests
 }
 
 /// Fetches a few paths that should never be public and reports the ones that answer.
-async fn exposed_paths(net: &Net, start: &Url, requests: &mut u32, warnings: &mut Vec<Message>) -> Vec<Finding> {
+async fn exposed_paths(net: &Net, start: &Url, requests: &mut u32, warnings: &mut Vec<Message>, auth: &HeaderMap) -> Vec<Finding> {
     const PATHS: &[(&str, Signature, Severity)] = &[
         ("/.env", Signature::EnvFile, Severity::High),
         ("/.git/config", Signature::Contains("[core]"), Severity::High),
@@ -168,7 +168,7 @@ async fn exposed_paths(net: &Net, start: &Url, requests: &mut u32, warnings: &mu
             break;
         }
         let Ok(url) = start.join(path) else { continue };
-        match fetch(net, &url).await {
+        match fetch(net, &url, auth).await {
             Ok((status, body)) => {
                 *requests += 1;
                 if (200..300).contains(&status) && signature.matches(&body) {
@@ -329,7 +329,7 @@ mod tests {
         mount(&server, "/.env", ResponseTemplate::new(200).set_body_raw("SECRET_KEY=leaked\nDEBUG=1\n", "text/plain")).await;
         Mock::given(method("GET")).and(path("/item")).respond_with(Endpoint).mount(&server).await;
 
-        let scan = scan(&fast_net(), &server.uri(), Some(&host(&server))).await.unwrap();
+        let scan = scan(&fast_net(), &server.uri(), Some(&host(&server)), None).await.unwrap();
 
         let rules: Vec<&str> = scan.findings.iter().map(|f| f.rule.as_str()).collect();
         assert!(rules.contains(&"active.xss.reflected"), "{rules:?}");
@@ -356,7 +356,7 @@ mod tests {
         let net = crate::net::Net::new(std::sync::Arc::default());
         let url = std::env::var("WEBSPECTOR_LIVE_URL").unwrap_or_else(|_| "http://testphp.vulnweb.com/".into());
         let host = std::env::var("WEBSPECTOR_LIVE_HOST").unwrap_or_else(|_| "testphp.vulnweb.com".into());
-        let scan = scan(&net, &url, Some(&host)).await.unwrap();
+        let scan = scan(&net, &url, Some(&host), None).await.unwrap();
         let report = scan.active.as_ref().expect("active ran");
         println!("\ncrawled {} pages, tested {} parameters, sent {} requests", report.pages_crawled, report.params_tested, report.request_count);
         for f in &scan.findings {
@@ -374,7 +374,7 @@ mod tests {
         mount(&server, "/", ResponseTemplate::new(200).set_body_raw("<html>x</html>", "text/html")).await;
         Mock::given(method("GET")).and(path("/item")).respond_with(ResponseTemplate::new(200)).mount(&server).await;
 
-        let scan = scan(&fast_net(), &server.uri(), Some("someone-else.example")).await.unwrap();
+        let scan = scan(&fast_net(), &server.uri(), Some("someone-else.example"), None).await.unwrap();
 
         let report = scan.active.as_ref().unwrap();
         assert_eq!((report.pages_crawled, report.params_tested, report.request_count), (0, 0, 0));
