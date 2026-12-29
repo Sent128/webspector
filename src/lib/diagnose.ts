@@ -32,6 +32,7 @@ export type DiagnoseAction =
   | { type: "edit"; change: Partial<Draft> }
   | { type: "prefill"; draft: Draft }
   | { type: "forget"; id: string }
+  | { type: "settingsChanged" }
   | { type: "prepare"; ticket: number }
   | { type: "prepared"; ticket: number; payload: PayloadPreview }
   | { type: "prepareFailed"; ticket: number; error: AppError }
@@ -53,8 +54,14 @@ export function diagnoseReducer(state: DiagnoseState, action: DiagnoseAction): D
       return state.step === "compose" ? { ...state, draft: { ...state.draft, ...action.change }, error: null } : state;
     case "prefill":
       return isBusy(state) ? state : { step: "compose", draft: action.draft, error: null };
-    case "forget":
-      return { ...state, draft: withoutInput(state.draft, action.id) };
+    // The core drops prepared payloads in both cases, so a preview on screen could not be sent.
+    case "forget": {
+      const draft = withoutInput(state.draft, action.id);
+      if (state.step === "done" && state.diagnosisId === action.id) return { step: "compose", draft, error: null };
+      return expirePreview({ ...state, draft });
+    }
+    case "settingsChanged":
+      return expirePreview(state);
     case "prepare":
       return state.step === "compose" ? { step: "preparing", draft: state.draft, ticket: action.ticket } : state;
     // A reply for a preparation the user already left carries an old ticket and is dropped.
@@ -86,7 +93,14 @@ export function diagnoseReducer(state: DiagnoseState, action: DiagnoseAction): D
   }
 }
 
+function expirePreview(state: DiagnoseState): DiagnoseState {
+  if (state.step !== "preview" && state.step !== "preparing") return state;
+  return { step: "compose", draft: state.draft, error: { kind: "invalid", message: "ตั้งค่าหรือข้อมูลที่ใช้เปลี่ยนไปแล้ว สร้างพรีวิวใหม่ก่อนส่ง" } };
+}
+
+/** Returns the same object when nothing used `id`, because an untouched draft is recognised by identity. */
 function withoutInput(draft: Draft, id: string): Draft {
+  if (draft.workspaceId !== id && draft.scanId !== id && !draft.logs.some((l) => l.id === id)) return draft;
   return {
     ...draft,
     workspaceId: draft.workspaceId === id ? null : draft.workspaceId,

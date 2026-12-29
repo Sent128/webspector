@@ -281,6 +281,9 @@ function Issue({ issue }: { issue: SecurityIssue }) {
   );
 }
 
+/** The core names patches by this form of the path the model wrote. */
+const patchPath = (file: string) => file.trim().replace(/^(\.\/)+/, "").replaceAll("\\", "/");
+
 function Patches({ patches, edits }: { patches: PatchFile[]; edits: ProposedEdit[] }) {
   return (
     <Section title="Patch ที่เสนอ" meta={patches.length > 0 ? `${patches.length} ไฟล์` : undefined}>
@@ -293,7 +296,7 @@ function Patches({ patches, edits }: { patches: PatchFile[]; edits: ProposedEdit
           </p>
           <div className="space-y-7 pt-5">
             {patches.map((p, i) => (
-              <Patch key={i} patch={p} edit={edits.find((e) => e.file === p.file && e.rationale === p.rationale)} />
+              <Patch key={i} patch={p} edit={edits.find((e) => patchPath(e.file) === p.file && e.rationale === p.rationale)} />
             ))}
           </div>
         </>

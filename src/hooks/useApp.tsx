@@ -2,6 +2,8 @@ import { createContext, type Dispatch, type ReactNode, use, useEffect, useReduce
 import { type DiagnoseAction, type DiagnoseState, diagnoseReducer, emptyDraft, initialDiagnose, toRequest } from "../lib/diagnose";
 import { asAppError, ipc } from "../lib/ipc";
 import type { Page, Route, SettingsSection } from "../lib/nav";
+import type { AppError } from "../types/generated/AppError";
+import type { Finding } from "../types/generated/Finding";
 import type { HistoryItem } from "../types/generated/HistoryItem";
 import type { SecretStatus } from "../types/generated/SecretStatus";
 import type { Settings } from "../types/generated/Settings";
@@ -38,12 +40,20 @@ interface App {
   setActive: (id: string) => void;
   forgetWorkspace: (id: string) => Promise<void>;
 
+  /** Long work on a workspace. It outlives the tab or workspace that started it. */
+  jobs: Readonly<Record<string, Job>>;
+  startJob: (key: string, run: () => Promise<Finding[] | null>) => Promise<void>;
+  /** Drops finished results about files that were read again or forgotten. */
+  dropResults: (workspaceId: string) => void;
+
   diagnose: DiagnoseState;
   dispatchDiagnose: Dispatch<DiagnoseAction>;
   prepareDiagnosis: () => Promise<void>;
   sendDiagnosis: () => Promise<void>;
   cancelDiagnosis: () => Promise<void>;
 }
+
+export type Job = { status: "running" } | { status: "error"; error: AppError } | { status: "done"; findings: Finding[] | null };
 
 const AppContext = createContext<App | null>(null);
 
@@ -58,6 +68,7 @@ export function AppProvider({ initialSettings, children }: { initialSettings: Se
   const [open, setOpen] = useState<Open>({ scanId: null, logsId: null, reportId: null, settingsSection: "ai" });
   const [settings, setSettings] = useState(initialSettings);
   const [activeId, setActive] = useState<string | null>(null);
+  const [jobs, setJobs] = useState<Record<string, Job>>({});
   const [diagnose, dispatchDiagnose] = useReducer(diagnoseReducer, initialDiagnose);
   const secrets = useResource("secrets", ipc.secretStatus);
   const history = useResource("history", ipc.listHistory);
@@ -93,6 +104,7 @@ export function AppProvider({ initialSettings, children }: { initialSettings: Se
   const saveSettings = async (next: Settings) => {
     const saved = await ipc.saveSettings(next);
     setSettings(saved);
+    dispatchDiagnose({ type: "settingsChanged" });
     return saved;
   };
 
@@ -104,8 +116,22 @@ export function AppProvider({ initialSettings, children }: { initialSettings: Se
     history.reload();
   };
 
+  const startJob = async (key: string, run: () => Promise<Finding[] | null>) => {
+    const set = (job: Job) => setJobs((all) => ({ ...all, [key]: job }));
+    set({ status: "running" });
+    try {
+      set({ status: "done", findings: await run() });
+    } catch (error) {
+      set({ status: "error", error: asAppError(error) });
+    }
+  };
+
+  const dropResults = (workspaceId: string) =>
+    setJobs((all) => Object.fromEntries(Object.entries(all).filter(([key, job]) => !key.endsWith(` ${workspaceId}`) || job.status === "running")));
+
   const forgetWorkspace = async (id: string) => {
     await ipc.forgetWorkspace(id);
+    dropResults(id);
     dispatchDiagnose({ type: "forget", id });
     workspaces.reload();
   };
@@ -164,6 +190,9 @@ export function AppProvider({ initialSettings, children }: { initialSettings: Se
         active,
         setActive,
         forgetWorkspace,
+        jobs,
+        startJob,
+        dropResults,
         diagnose,
         dispatchDiagnose,
         prepareDiagnosis,

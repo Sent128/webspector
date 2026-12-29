@@ -1,4 +1,4 @@
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useId, useRef, useState } from "react";
 import { ActionError, Button, ConfirmButton, Loaded, Notice } from "../../components/ui";
 import { useAction } from "../../hooks/useAction";
 import { useApp } from "../../hooks/useApp";
@@ -12,8 +12,8 @@ interface SlotSpec {
   slot: SecretSlot;
   name: string;
   hint: string;
-  /** Set when the provider can tell which scopes the token has. */
-  checkable?: { selfHosted: boolean };
+  /** Set when the app can judge the token. `host` is where a check sends it. */
+  checkable?: { host: string | null };
 }
 
 const GROUPS: { title: string; slots: SlotSpec[] }[] = [
@@ -29,15 +29,15 @@ const GROUPS: { title: string; slots: SlotSpec[] }[] = [
   {
     title: "Source code",
     slots: [
-      { slot: "gitHub", name: "GitHub token", hint: "Fine-grained token ที่ให้ Contents: Read-only เฉพาะ repository ที่ใช้", checkable: { selfHosted: false } },
-      { slot: "gitLab", name: "GitLab token", hint: "Scope read_api และ read_repository", checkable: { selfHosted: true } },
+      { slot: "gitHub", name: "GitHub token", hint: "Fine-grained token ที่ให้ Contents: Read-only เฉพาะ repository ที่ใช้", checkable: { host: "https://api.github.com" } },
+      { slot: "gitLab", name: "GitLab token", hint: "Scope read_api และ read_repository", checkable: { host: "https://gitlab.com" } },
     ],
   },
   {
     title: "Observability",
     slots: [
-      { slot: "sentry", name: "Sentry auth token", hint: "Scope event:read, project:read และ org:read", checkable: { selfHosted: true } },
-      { slot: "datadog", name: "Datadog token", hint: "สิทธิ์ logs_read_data", checkable: { selfHosted: false } },
+      { slot: "sentry", name: "Sentry auth token", hint: "Scope event:read, project:read และ org:read", checkable: { host: "https://sentry.io" } },
+      { slot: "datadog", name: "Datadog token", hint: "สิทธิ์ logs_read_data", checkable: { host: null } },
       { slot: "awsAccessKeyId", name: "AWS access key ID", hint: "ใช้ IAM user ที่ policy มีแค่ logs:FilterLogEvents แอปตรวจ IAM policy ให้ไม่ได้" },
       { slot: "awsSecretAccessKey", name: "AWS secret access key", hint: "คู่กับ access key ID ด้านบน" },
       { slot: "awsSessionToken", name: "AWS session token", hint: "ใส่เฉพาะเมื่อใช้ credential ชั่วคราว" },
@@ -83,14 +83,27 @@ function SecretRow({ spec, present }: { spec: SlotSpec; present: boolean }) {
   const [baseUrl, setBaseUrl] = useState(spec.slot === "sentry" ? sentryUrl(settings) : "");
   const [check, setCheck] = useState<TokenCheck | null>(null);
 
-  const verify = useAction(async () => setCheck(await ipc.checkToken(spec.slot, baseUrl.trim() || null)));
+  const host = spec.checkable?.host ?? null;
+  const target = baseUrl.trim() || host;
+  // Counts stored values, so a slow answer about the previous token is not shown for the new one.
+  const version = useRef(0);
+
+  const verify = useAction(async () => {
+    const mine = version.current;
+    const result = await ipc.checkToken(spec.slot, target);
+    if (mine === version.current) setCheck(result);
+  });
   const store = useAction(async (value: string) => {
+    version.current++;
     setCheck(null);
     await ipc.setSecret(spec.slot, value);
     reloadSecrets();
-    if (spec.checkable) verify.start();
+    // A token of a self-hosted server must not reach the public one, so a check that sends it
+    // waits for the user to see the address and press the button.
+    if (spec.checkable && host === null) verify.start();
   });
   const remove = async () => {
+    version.current++;
     await ipc.deleteSecret(spec.slot);
     setCheck(null);
     reloadSecrets();
@@ -136,16 +149,17 @@ function SecretRow({ spec, present }: { spec: SlotSpec; present: boolean }) {
               บันทึก
             </Button>
           </form>
-          {spec.checkable?.selfHosted && (
-            <input className="input mono" type="url" aria-label={`Base URL ของ ${spec.name} สำหรับตรวจสิทธิ์`} placeholder="Base URL ถ้าเป็น self-hosted" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} spellCheck={false} />
+          {present && host && (
+            <input className="input mono" type="url" aria-label={`Base URL ที่จะส่ง ${spec.name} ไปตรวจสิทธิ์`} placeholder={`${host} (แก้ถ้าเป็น self-hosted)`} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} spellCheck={false} />
           )}
           {present && (
             <div className="flex flex-wrap items-center gap-2">
               {spec.checkable && (
                 <Button small busy={verify.running} onClick={() => verify.start()}>
-                  {verify.running ? "กำลังตรวจสิทธิ์" : "ตรวจสิทธิ์"}
+                  {verify.running ? "กำลังตรวจสิทธิ์" : target ? `ตรวจสิทธิ์กับ ${target.replace(/^https?:\/\//, "")}` : "ตรวจสิทธิ์"}
                 </Button>
               )}
+              {host && !check && !verify.running && <span className="text-xs font-medium text-high">ยังไม่ได้ตรวจว่า token นี้มีสิทธิ์เขียนหรือไม่</span>}
               <ConfirmButton label="ลบ" question="ลบออกจาก Keychain?" confirm="ลบ" onConfirm={remove} />
             </div>
           )}

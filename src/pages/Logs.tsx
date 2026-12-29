@@ -23,7 +23,9 @@ const HOURS = [
 
 export function Logs() {
   const { open, go, show, reloadHistory, settings } = useApp();
-  const [connector, setConnector] = useState(0);
+  const [picked, setConnector] = useState(0);
+  // A connector may have been removed in settings since it was picked.
+  const connector = Math.min(picked, settings.connectors.length - 1);
   const [hours, setHours] = useState(24);
 
   const loaded = (batch: LogBatch) => {

@@ -125,6 +125,7 @@ export const patchStatusLabel: Record<PatchStatus, { name: string; why: string }
     why: "จุดที่จะแก้มีค่าที่ถูกแทนด้วย [REDACTED] ถ้าใช้ diff ตรงๆ ค่าจริงจะหาย ให้แก้เองโดยดูค่าจริงในไฟล์",
   },
   fileMissing: { name: "ไม่มีไฟล์นี้", why: "ไม่พบไฟล์นี้ใน workspace ที่ใช้วินิจฉัย" },
+  unreadable: { name: "อ่านไฟล์นี้ไม่ได้", why: "ไฟล์ไม่ใช่ข้อความ UTF-8 หรือใหญ่เกิน 1 MB diff ที่สร้างจะไม่ตรงกับไฟล์จริง ให้แก้เองตามที่ AI เสนอ" },
   outsideWorkspace: { name: "อยู่นอก workspace", why: "path ชี้ออกนอกโฟลเดอร์ที่เปิดไว้ แอปไม่อ่านและไม่สร้าง diff ให้ไฟล์นั้น" },
 };
 

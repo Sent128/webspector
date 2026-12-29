@@ -74,3 +74,17 @@ test("fingerprints only limit bug triage, and an empty note is null", () => {
   expect(toRequest(draft)).toEqual({ agent: "bugTriage", workspaceId: "w", scanId: "s", logIds: ["l"], fingerprints: ["f1", "f2"], note: "เริ่มพัง" });
   expect(toRequest({ ...draft, agent: "architecture", note: "  " })).toMatchObject({ logIds: ["l"], fingerprints: [], note: null });
 });
+
+test("a preview ends when its settings or inputs change", () => {
+  expect(run(...toPreview, { type: "settingsChanged" })).toMatchObject({ step: "compose", draft, error: { kind: "invalid" } });
+  const state = run(...toPreview, { type: "forget", id: "l" });
+  expect(state).toMatchObject({ step: "compose", draft: { logs: [], scanId: "s" } });
+  expect(diagnoseReducer(state, { type: "send", at: 0 })).toBe(state);
+  expect(run(...toRunning, { type: "settingsChanged" }).step).toBe("running");
+});
+
+test("deleting the shown diagnosis leaves its page, deleting something else keeps an untouched draft", () => {
+  const done: DiagnoseAction[] = [...toRunning, { type: "finished", payloadId: "p1", diagnosisId: "d1", at: 2000 }];
+  expect(run(...done, { type: "forget", id: "d1" }).step).toBe("compose");
+  expect(run({ type: "forget", id: "other" }).draft).toBe(emptyDraft);
+});

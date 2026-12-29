@@ -466,7 +466,6 @@ impl App {
             self.net.guard_confidential(&prepared.target.base).await?;
             // The keychain may stop here to ask the user, who can cancel meanwhile.
             let key = self.provider_key(prepared.target.kind)?;
-            tokio::task::yield_now().await;
             prepared.target.complete(key.as_deref(), request).await
         };
         let reply = tokio::select! {

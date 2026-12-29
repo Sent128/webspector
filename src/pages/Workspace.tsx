@@ -3,26 +3,30 @@ import { useState } from "react";
 import { ArchGraphView } from "../components/ArchGraphView";
 import { Findings } from "../components/Findings";
 import { ActionError, Button, Choice, ConfirmButton, Empty, Facts, Field, Loaded, Loading, PageHeader, Section } from "../components/ui";
-import { useAction } from "../hooks/useAction";
-import { useApp } from "../hooks/useApp";
+import { type ActionState, useAction } from "../hooks/useAction";
+import { type Job, useApp } from "../hooks/useApp";
 import { useResource } from "../hooks/useResource";
 import { formatCount, formatDateTime, shortCommit } from "../lib/format";
 import { ipc } from "../lib/ipc";
 import { workspaceSourceLabel } from "../lib/labels";
-import type { Finding } from "../types/generated/Finding";
 import type { IndexStatus } from "../types/generated/IndexStatus";
 import type { RemoteRepo } from "../types/generated/RemoteRepo";
 import type { WorkspaceAnalysis } from "../types/generated/WorkspaceAnalysis";
 import type { WorkspaceInfo } from "../types/generated/WorkspaceInfo";
 
 export function WorkspacePage() {
-  const { workspaces, reloadWorkspaces, active, setActive } = useApp();
+  const { workspaces, reloadWorkspaces, active, setActive, dropResults } = useApp();
   const [remote, setRemote] = useState(false);
+  // Opening the same folder again keeps its id, so this is what makes the analysis load again.
+  const [opened, setOpened] = useState(0);
   const show = (info: WorkspaceInfo) => {
     reloadWorkspaces();
     setActive(info.id);
+    dropResults(info.id);
     setRemote(false);
+    setOpened((n) => n + 1);
   };
+  const fetchRepo = useAction(async (repo: RemoteRepo) => show(await ipc.fetchRemoteWorkspace(repo)));
   const openFolder = useAction(async () => {
     const path = await openDialog({ title: "เลือกโฟลเดอร์ของ project", directory: true, multiple: false });
     if (path) show(await ipc.openWorkspace(path));
@@ -35,7 +39,7 @@ export function WorkspacePage() {
         lead="Source code และ config ที่ใช้ประกอบการวินิจฉัย แอปอ่านอย่างเดียว ไม่แก้ไฟล์และไม่ commit"
         actions={
           <>
-            <Button aria-expanded={remote} onClick={() => setRemote(!remote)}>
+            <Button aria-expanded={remote} disabled={fetchRepo.running} onClick={() => setRemote(!remote)}>
               ดึงจาก GitHub / GitLab
             </Button>
             <Button variant="primary" busy={openFolder.running} onClick={() => openFolder.start()}>
@@ -47,13 +51,13 @@ export function WorkspacePage() {
       <div className="space-y-6">
         <ActionError state={openFolder.state} />
         {openFolder.running && <Loading label="กำลังอ่านโฟลเดอร์" />}
-        {remote && <RemoteForm onDone={show} />}
+        {remote && <RemoteForm fetchRepo={fetchRepo} />}
         <Loaded from={workspaces} onRetry={reloadWorkspaces} loading="กำลังโหลด workspace">
           {(list) => (
             <>
               {list.length > 1 && <WorkspaceTable list={list} />}
               {active ? (
-                <WorkspaceDetail key={active.id} info={active} />
+                <WorkspaceDetail key={`${active.id} ${opened}`} info={active} />
               ) : (
                 <Empty title="ยังไม่มี workspace">เปิดโฟลเดอร์ของ project ที่รันบน production หรือดึง snapshot จาก GitHub / GitLab ด้วย token แบบอ่านอย่างเดียว</Empty>
               )}
@@ -67,10 +71,9 @@ export function WorkspacePage() {
 
 const HOST: Record<"gitHub" | "gitLab", string> = { gitHub: "https://api.github.com", gitLab: "https://gitlab.com" };
 
-function RemoteForm({ onDone }: { onDone: (info: WorkspaceInfo) => void }) {
+function RemoteForm({ fetchRepo }: { fetchRepo: { state: ActionState; start: (repo: RemoteRepo) => void; running: boolean } }) {
   const { secrets, go } = useApp();
   const [repo, setRepo] = useState<RemoteRepo & { source: "gitHub" | "gitLab" }>({ source: "gitHub", baseUrl: HOST.gitHub, repo: "", reference: null });
-  const fetchRepo = useAction(async () => onDone(await ipc.fetchRemoteWorkspace(repo)));
   const hasToken = secrets.status !== "ready" || secrets.data.some((s) => s.slot === repo.source && s.present);
   return (
     <form
@@ -78,7 +81,7 @@ function RemoteForm({ onDone }: { onDone: (info: WorkspaceInfo) => void }) {
       aria-label="ดึง snapshot จาก GitHub หรือ GitLab"
       onSubmit={(e) => {
         e.preventDefault();
-        fetchRepo.start();
+        fetchRepo.start(repo);
       }}
     >
       <div className="grid grid-cols-[130px_minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.7fr)] items-start gap-3">
@@ -170,13 +173,16 @@ function WorkspaceTable({ list }: { list: WorkspaceInfo[] }) {
 type Tab = "graph" | "config" | "dependencies" | "files";
 
 function WorkspaceDetail({ info }: { info: WorkspaceInfo }) {
-  const { forgetWorkspace, reloadWorkspaces } = useApp();
+  const { forgetWorkspace, reloadWorkspaces, jobs, startJob } = useApp();
   const [tab, setTab] = useState<Tab>("graph");
   const analysis = useResource(info.id, () => ipc.analyzeWorkspace(info.id), { refreshOnShow: false });
-  const index = useAction(async () => {
-    await ipc.indexWorkspace(info.id);
-    reloadWorkspaces();
-  });
+  const index = jobs[`index ${info.id}`];
+  const buildIndex = () =>
+    startJob(`index ${info.id}`, async () => {
+      await ipc.indexWorkspace(info.id);
+      reloadWorkspaces();
+      return null;
+    });
   const ready = analysis.resource.status === "ready" ? analysis.resource.data : null;
   const count = (n: number | undefined) => (n === undefined ? "" : ` (${formatCount(n)})`);
 
@@ -196,8 +202,8 @@ function WorkspaceDetail({ info }: { info: WorkspaceInfo }) {
           />
         </div>
         <div className="flex flex-col items-end gap-2">
-          <Button busy={index.running} onClick={() => index.start()}>
-            {index.running ? "กำลังสร้าง index" : info.index.chunks === 0 ? "สร้าง index" : "อัปเดต index"}
+          <Button busy={index?.status === "running"} onClick={buildIndex}>
+            {index?.status === "running" ? "กำลังสร้าง index" : info.index.chunks === 0 ? "สร้าง index" : "อัปเดต index"}
           </Button>
           <Button variant="quiet" small disabled={analysis.resource.status === "loading"} onClick={analysis.reload}>
             วิเคราะห์ใหม่
@@ -205,7 +211,7 @@ function WorkspaceDetail({ info }: { info: WorkspaceInfo }) {
           <ConfirmButton label="เอาออกจากรายการ" question="เอา workspace นี้ออก? ไฟล์บนดิสก์ยังอยู่" confirm="เอาออก" onConfirm={() => forgetWorkspace(info.id)} />
         </div>
       </div>
-      <ActionError state={index.state} />
+      <JobError job={index} />
       <Choice
         label="มุมมอง workspace"
         value={tab}
@@ -254,26 +260,30 @@ function IndexState({ index }: { index: IndexStatus }) {
   );
 }
 
-type DependencyCheck = { status: "notRun" } | { status: "done"; findings: Finding[] };
+function JobError({ job }: { job: Job | undefined }) {
+  return job?.status === "error" ? <ActionError state={job} /> : null;
+}
 
 function Dependencies({ id, data }: { id: string; data: WorkspaceAnalysis }) {
-  const [check, setCheck] = useState<DependencyCheck>({ status: "notRun" });
-  const run = useAction(async () => setCheck({ status: "done", findings: await ipc.checkDependencies(id) }));
+  const { jobs, startJob } = useApp();
+  const key = `osv ${id}`;
+  const check = jobs[key];
+  const findings = check?.status === "done" ? check.findings : null;
   if (data.dependencies.length === 0) return <Empty title="ไม่พบ dependency ที่ระบุเวอร์ชันแน่นอน">แอปอ่านจาก lockfile และ requirements ที่ pin เวอร์ชันไว้เท่านั้น</Empty>;
   return (
     <>
       <div className="flex flex-wrap items-center gap-4 border-l-4 border-line-strong bg-panel px-4 py-3">
-        <Button variant="primary" busy={run.running} onClick={() => run.start()}>
-          {run.running ? "กำลังตรวจกับ OSV.dev" : "ตรวจช่องโหว่กับ OSV.dev"}
+        <Button variant="primary" busy={check?.status === "running"} onClick={() => startJob(key, () => ipc.checkDependencies(id))}>
+          {check?.status === "running" ? "กำลังตรวจกับ OSV.dev" : "ตรวจช่องโหว่กับ OSV.dev"}
         </Button>
         <p className="min-w-0 flex-1 text-sm text-ink-2">
           เมื่อกด แอปจะส่งชื่อ package และเวอร์ชัน {formatCount(data.dependencies.length)} รายการออกไปที่ OSV.dev ไม่ส่ง source code หรือชื่อ project
         </p>
       </div>
-      <ActionError state={run.state} />
-      {check.status === "done" && (
-        <Section title="ช่องโหว่ที่พบ" meta={`${check.findings.length} รายการ`}>
-          {check.findings.length > 0 ? <Findings items={check.findings} /> : <Empty title="ไม่พบช่องโหว่ที่ OSV.dev รู้จักในเวอร์ชันเหล่านี้" />}
+      <JobError job={check} />
+      {findings && (
+        <Section title="ช่องโหว่ที่พบ" meta={`${findings.length} รายการ`}>
+          {findings.length > 0 ? <Findings items={findings} /> : <Empty title="ไม่พบช่องโหว่ที่ OSV.dev รู้จักในเวอร์ชันเหล่านี้" />}
         </Section>
       )}
       <Section title="Package ทั้งหมด" meta={`${formatCount(data.dependencies.length)} รายการ`}>
