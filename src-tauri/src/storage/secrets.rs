@@ -52,3 +52,26 @@ impl SecretStore for MemorySecrets {
     fn set(&self, slot: SecretSlot, value: &str) -> Result<()> { self.0.lock().expect("lock").insert(slot, value.into()); Ok(()) }
     fn delete(&self, slot: SecretSlot) -> Result<()> { self.0.lock().expect("lock").remove(&slot); Ok(()) }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Run by hand: `cargo test --lib real_keychain -- --ignored`. Uses its own service name and
+    /// leaves nothing behind.
+    #[test]
+    #[ignore = "writes to the OS keychain"]
+    fn real_keychain_stores_replaces_and_deletes() {
+        let store = Keychain { service: "app.webspector.desktop.selftest" };
+        store.delete(SecretSlot::GitHub).unwrap();
+        assert_eq!(store.get(SecretSlot::GitHub).unwrap(), None);
+        store.set(SecretSlot::GitHub, "first").unwrap();
+        store.set(SecretSlot::GitHub, "second").unwrap();
+        // A second handle, as after a restart.
+        let reopened = Keychain { service: "app.webspector.desktop.selftest" };
+        let read = reopened.get(SecretSlot::GitHub);
+        store.delete(SecretSlot::GitHub).unwrap();
+        assert_eq!(read.unwrap().as_deref(), Some("second"));
+        assert_eq!(store.get(SecretSlot::GitHub).unwrap(), None);
+    }
+}
