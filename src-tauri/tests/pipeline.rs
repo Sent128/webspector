@@ -307,19 +307,32 @@ async fn a_preview_is_void_once_its_settings_or_inputs_change() {
     assert!(chats(&b).await.is_empty());
 }
 
-/// Stands for an access prompt of the OS that the user leaves open while pressing cancel.
-struct SlowKeychain(MemorySecrets);
+/// Stands for an OS access prompt the user leaves open while pressing cancel. The first `get`
+/// announces that it is open and blocks until the test releases it, so the cancel always lands
+/// while the prompt is up, with no reliance on timing.
+struct SlowKeychain {
+    inner: MemorySecrets,
+    entered: std::sync::mpsc::Sender<()>,
+    release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
 impl SecretStore for SlowKeychain {
-    fn get(&self, slot: SecretSlot) -> webspector_lib::error::Result<Option<String>> { std::thread::sleep(Duration::from_millis(400)); self.0.get(slot) }
-    fn set(&self, slot: SecretSlot, value: &str) -> webspector_lib::error::Result<()> { self.0.set(slot, value) }
-    fn delete(&self, slot: SecretSlot) -> webspector_lib::error::Result<()> { self.0.delete(slot) }
+    fn get(&self, slot: SecretSlot) -> webspector_lib::error::Result<Option<String>> {
+        let _ = self.entered.send(());
+        let _ = self.release.lock().unwrap().recv();
+        self.inner.get(slot)
+    }
+    fn set(&self, slot: SecretSlot, value: &str) -> webspector_lib::error::Result<()> { self.inner.set(slot, value) }
+    fn delete(&self, slot: SecretSlot) -> webspector_lib::error::Result<()> { self.inner.delete(slot) }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_cancel_during_the_keychain_prompt_sends_nothing() {
     let model = MockServer::start().await;
     let data = tempfile::tempdir().unwrap();
-    let app = Arc::new(App::open(data.path(), Arc::new(SlowKeychain(MemorySecrets::default()))).unwrap());
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let keychain = SlowKeychain { inner: MemorySecrets::default(), entered: entered_tx, release: std::sync::Mutex::new(release_rx) };
+    let app = Arc::new(App::open(data.path(), Arc::new(keychain)).unwrap());
     app.set_secret(SecretSlot::OpenAiCompatible, "k").unwrap();
     let mut settings = app.settings().unwrap();
     settings.provider = ProviderKind::OpenAiCompatible;
@@ -328,10 +341,14 @@ async fn a_cancel_during_the_keychain_prompt_sends_nothing() {
     app.save_settings(settings).unwrap();
     let preview = app.prepare_diagnosis(DiagnosisRequest { note: Some("ระบบช้า".into()), ..request(AgentKind::BugTriage) }).await.unwrap();
     let run = tokio::spawn({ let (app, id) = (app.clone(), preview.id.clone()); async move { app.run_diagnosis(&id).await } });
-    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    // The send is now parked in the keychain prompt. Cancel while it is open, then let it return.
+    entered_rx.recv().unwrap();
     app.cancel_diagnosis(&preview.id);
-    assert!(run.await.unwrap().is_err());
-    assert!(model.received_requests().await.unwrap().is_empty());
+    release_tx.send(()).unwrap();
+
+    assert!(run.await.unwrap().is_err(), "a cancel during the prompt stops the send");
+    assert!(model.received_requests().await.unwrap().is_empty(), "nothing reached the model");
 }
 
 #[tokio::test(flavor = "multi_thread")]
