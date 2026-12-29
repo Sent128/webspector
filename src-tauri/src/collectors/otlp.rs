@@ -47,6 +47,9 @@ fn read_metrics(root: &Value, logs: &mut RawLogs) {
         let service = attribute(&resource["resource"], &["service.name"]);
         for metric in list(resource, "scopeMetrics").iter().flat_map(|scope| list(scope, "metrics")) {
             let average = metric.get("histogram").is_some() || metric.get("exponentialHistogram").is_some() || metric.get("summary").is_some();
+            // A running total always peaks at its end, which reads like a spike unless it is named.
+            let running_total = metric["sum"]["isMonotonic"] == true
+                && (metric["sum"]["aggregationTemporality"] == 2 || metric["sum"]["aggregationTemporality"] == "AGGREGATION_TEMPORALITY_CUMULATIVE");
             for point in ["gauge", "sum", "histogram", "exponentialHistogram", "summary"].iter().flat_map(|kind| list(&metric[*kind], "dataPoints")) {
                 let number = |key: &str| point[key].as_f64().or_else(|| integer(&point[key]).map(|n| n as f64));
                 let value = if average { number("sum").zip(number("count").filter(|n| *n > 0.0)).map(|(sum, n)| sum / n) } else { number("asDouble").or_else(|| number("asInt")) };
@@ -57,6 +60,7 @@ fn read_metrics(root: &Value, logs: &mut RawLogs) {
                 name.push(metric["name"].as_str().unwrap_or("metric").into());
                 if !labels.is_empty() { name.push(format!("{{{}}}", labels.join(", "))); }
                 if average { name.push("(ค่าเฉลี่ย)".into()); }
+                if running_total { name.push("(ค่าสะสม)".into()); }
                 let unit = metric["unit"].as_str().unwrap_or_default().to_string();
                 series.entry((name.join(" "), unit)).or_default().push((at, value));
             }
@@ -291,6 +295,7 @@ mod tests {
             "resource": { "attributes": attributes(&[("service.name", string("web"))]) },
             "scopeMetrics": [{ "metrics": [
                 { "name": "queue.size", "unit": "1", "gauge": { "dataPoints": [point(1, json!({ "asInt": "3" }), "/a"), point(2, json!({ "asInt": "7" }), "/a"), point(2, json!({ "asDouble": 1.5 }), "/b")] } },
+                { "name": "http.requests", "sum": { "isMonotonic": true, "aggregationTemporality": 2, "dataPoints": [point(1, json!({ "asInt": "10" }), "/a"), point(2, json!({ "asInt": "25" }), "/a")] } },
                 { "name": "http.duration", "unit": "ms", "histogram": { "dataPoints": [point(1, json!({ "sum": 500.0, "count": "4" }), "/a"), point(2, json!({ "count": "0" }), "/a")] } }
             ] }]
         }] });
@@ -298,6 +303,7 @@ mod tests {
         let found: Vec<_> = logs.metrics.iter().map(|m| (m.name.as_str(), m.unit.as_deref(), m.samples, m.max)).collect();
         assert_eq!(found, [
             ("web http.duration {route=/a} (ค่าเฉลี่ย)", Some("ms"), 1, 125.0),
+            ("web http.requests {route=/a} (ค่าสะสม)", None, 2, 25.0),
             ("web queue.size {route=/a}", Some("1"), 2, 7.0),
             ("web queue.size {route=/b}", Some("1"), 1, 1.5),
         ]);
