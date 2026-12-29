@@ -58,7 +58,7 @@ pub static BUILTIN: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         // Cut off before END, as happens in truncated logs.
         (PrivateKey, r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----(?:[A-Za-z0-9+/=\s]|\\[nr])*".into(), any),
         // The scheme stays readable because it names the engine.
-        (ConnectionString, r#"\b[a-zA-Z][a-zA-Z0-9+.-]*://([^\s/:@"'<>]*:[^\s@"'<>]+@[^\s"'<>]+)"#.into(), any),
+        (ConnectionString, r#"\b[a-zA-Z][a-zA-Z0-9+.-]*://([^\s/:@"'<>]*:[^\s@"'<>]+@[^\s"'<>]+)"#.into(), has_literal_password),
         (ConnectionString, r#"(?i)\b(?:Server|Data Source|Host)=[^\n"']*?\b(?:Password|Pwd)=[^\s"']+"#.into(), any),
         (Jwt, r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?".into(), any),
         (AwsCredential, r"\b(?:AKIA|ASIA|AROA|AIDA|AGPA|ANPA|ANVA|ABIA|ACCA)[A-Z0-9]{16}\b".into(), any),
@@ -116,6 +116,12 @@ fn is_literal_secret(value: &str) -> bool {
         .expect("static regex")
     });
     !REFERENCE.is_match(value.trim())
+}
+
+/// `shop:${DB_PASSWORD}@db/shop` holds no secret and shows which service talks to which.
+fn has_literal_password(userinfo_and_rest: &str) -> bool {
+    let userinfo = userinfo_and_rest.rsplit_once('@').map_or(userinfo_and_rest, |(u, _)| u);
+    userinfo.split_once(':').is_none_or(|(_, password)| is_literal_secret(password))
 }
 
 /// `token=` and `key=` are too common to redact short or purely numeric values.

@@ -58,6 +58,7 @@ fn code_and_evidence_the_model_needs_survives() {
         "const password = process.env.DB_PASSWORD;",
         "  password: string;",
         "password: ${DB_PASSWORD}",
+        "      DATABASE_URL: postgres://shop:${POSTGRES_PASSWORD}@postgres:5432/shop",
         "POSTGRES_PASSWORD=${PG_PASS}",
         "password = var.db_password",
         "max_tokens=4096 total_tokens: 12",
